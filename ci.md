@@ -269,12 +269,16 @@ start.
   differently on macOS, where the runner is, than on Linux. A platform with no baseline for a
   page records one and passes, and the runner prints the files to commit; from the next run on,
   it compares.
-- **One command, one private sandbox**: `pnpm test:gates` picks free ports, prepares and starts
-  the app the way `atlas.json#sandbox` does, signs the personas in, runs both gates and stops
-  everything it started, so worktrees running it at once never collide. Exit 0 passed, 1 a gate
-  failed, 3 the environment did not come up; `verify` lists it with `"retryOn": [1]`, so a broken
-  environment fails the run instead of burning fix rounds. The same Playwright config is a
-  `sandbox.scripted` check, so journey rounds run the gates against their own sandbox too.
+- **One command, one private copy of the app**: `pnpm test:gates` picks free ports, starts the
+  app's services on them (its own database, through the `atlas.json#sandbox` recipe where the
+  project has one), seeds and signs its users in, runs both gates and stops everything it
+  started, so worktrees running it at once never collide. Exit 0 passed, 1 a gate failed, 3 the
+  environment did not come up; `verify` lists it with `"retryOn": [1]`, so a broken environment
+  fails the run instead of burning fix rounds. Where there is a sandbox, the same Playwright
+  config is a `sandbox.scripted` check too, so journey rounds run the gates against it.
+- **Tests that need a database get a private one in `verify`** the same way (the starter's
+  `scripts/with-services.mjs <command>`): never the developer's, never a shared port.
+- **The starter has it**: `e2e/gates/`, `scripts/services.mjs` and the `atlas.json` entries.
 - **A change meant to look different** rewrites its baselines in the same PR
   (`pnpm test:gates:update`), and the PR shows the before and after images. A focused check
   (`.atlas/checks/visual-baselines.md`) asks whether the diff explains each changed baseline, and
