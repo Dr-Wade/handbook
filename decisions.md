@@ -111,3 +111,13 @@ after the fact; a decision that is reversed gets a new entry.
   checks nothing, and a command missing on the runner is an infrastructure failure that fails the
   run outright. The rule is now: every repo with a PR check, or with a build, typecheck or tests
   the runner can run, has one; the rest have none until that changes.
+
+- **2026-12-01 — UI gates in Atlas's verify: axe and visual baselines, not in CI.** A design pass
+  on one app was checked by hand: two copies of the app side by side, the same pages screenshotted
+  and diffed. It found a 3 px layout shift and a colour change nobody had asked for, and an axe
+  check existed but ran only when someone remembered to start it. Both checks now run in
+  `atlas.json#verify` on every Atlas PR, through one command that brings up a private sandbox.
+  They stay out of GitHub Actions: they need the seeded app with its emulators or database, which
+  the runner already starts for journeys, and on the runner they cost nothing. Baselines are kept
+  per platform because Chromium draws text differently on macOS and Linux, and the runner is a
+  Mac: one shared set would fail on one of them every time. The rules are in `ci.md` § UI gates.

@@ -30,8 +30,8 @@ suite on the exact commit that deploys.
 | Every merge to `develop` / `main` | the full suite | as long as it takes |
 
 - **Every repo Atlas works in has an `atlas.json`** whose `verify` lists at least what the PR check
-  runs: lint, typecheck and the unit tests. On the runner the whole unit suite is free, so list
-  it rather than the affected subset. Set `"verifySkipsPrCheck": true` and the repository
+  runs: lint, typecheck and the unit tests, plus the [UI gates](#ui-gates) for an app with a web
+  UI. On the runner the whole unit suite is free, so list it rather than the affected subset. Set `"verifySkipsPrCheck": true` and the repository
   variable `ATLAS_BOT_LOGIN` to the bot's login. A repo with no PR check still gets one when it
   has something to check (a build, a typecheck, tests): `verify` is then the only check its
   changes get before merge. A repo with nothing to check (dashboards and compose files, specs)
@@ -247,6 +247,38 @@ Playwright is the most expensive suite per test, so it holds only what needs a r
   changed: the selection is exact, since nothing else reaches the browser. E2E against a real
   backend runs when anything it exercises changed.
 - **Shard last.** Each shard pays checkout, install and browser setup again.
+
+## UI gates
+
+Every app with a web UI runs two gates against its running app: an accessibility check and
+visual baselines. They run in Atlas's `verify`, before every review round, and in no workflow:
+on the runner they cost nothing, and they need the seeded sandbox Atlas already knows how to
+start.
+
+- **Accessibility**: axe (`@axe-core/playwright`, WCAG 2.1 A + AA, contrast included) on every
+  page each role works on, at desktop and phone width, plus the states a page alone does not
+  show (an open dialog, a menu, a search with results). A violation fails the gate. A disabled
+  rule carries its reason on the line above it.
+- **Visual baselines**: Playwright `toHaveScreenshot` of the pages whose content the seed keeps
+  still, at desktop and phone width, committed next to the specs. Pages that show dates the seed
+  sets relative to today stay out (axe only). Anything that moves on its own (a measured latency,
+  a clock) carries `data-volatile` and is masked. Tolerance: `threshold: 0.1`,
+  `maxDiffPixelRatio: 0.001`, so a changed text colour or a 1 px shift fails and anti-aliasing
+  does not.
+- **Baselines per platform** (`{platform}` in `snapshotPathTemplate`). Chromium draws text
+  differently on macOS, where the runner is, than on Linux. A platform with no baseline for a
+  page records one and passes, and the runner prints the files to commit; from the next run on,
+  it compares.
+- **One command, one private sandbox**: `pnpm test:gates` picks free ports, prepares and starts
+  the app the way `atlas.json#sandbox` does, signs the personas in, runs both gates and stops
+  everything it started, so worktrees running it at once never collide. Exit 0 passed, 1 a gate
+  failed, 3 the environment did not come up; `verify` lists it with `"retryOn": [1]`, so a broken
+  environment fails the run instead of burning fix rounds. The same Playwright config is a
+  `sandbox.scripted` check, so journey rounds run the gates against their own sandbox too.
+- **A change meant to look different** rewrites its baselines in the same PR
+  (`pnpm test:gates:update`), and the PR shows the before and after images. A focused check
+  (`.atlas/checks/visual-baselines.md`) asks whether the diff explains each changed baseline, and
+  flags a deleted baseline, a new mask or a loosened tolerance that gives no reason.
 
 ## Coverage
 
