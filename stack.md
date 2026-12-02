@@ -118,8 +118,9 @@ A small app drops `worker`, `queues` and `docs`. A single-tenant app drops the t
   service worker that never caches API responses by accident, and an offline page.
 
 ### Local development
-- `pnpm install`, `cp .env.example .env`, `pnpm db:up`, `pnpm db:migrate`, then one `dev:*`
-  script per service. One `.env` at the root shared by every service.
+- `pnpm install`, `pnpm env:pull`, `pnpm db:up`, `pnpm db:migrate`, then one `dev:*` script per
+  service. One `.env` at the root shared by every service, written from Infisical and never edited
+  by hand ([`deploy.md`](deploy.md#configuration)).
 - Nothing listens on a fixed, common port: several worktrees and agents run at once.
 
 ## Known deviations
@@ -144,3 +145,5 @@ A small app drops `worker`, `queues` and `docs`. A single-tenant app drops the t
 - **String-built shell commands.** Spawn subprocesses with `execa` and an argument array.
 - **Secrets in config files.** Config holds references; values come from the environment or the
   secret store.
+- **A Dokploy env, a GitHub secret or a `.env` kept by hand.** Each is written from Infisical and
+  checked against `env.keys.json`.

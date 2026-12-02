@@ -11,6 +11,10 @@
 #       application-id: ${{ vars.DOKPLOY_API_APP_ID }}
 #     secrets:
 #       dokploy-token: ${{ secrets.DOKPLOY_TOKEN }}
+#
+# With `env-keys-env`, it first writes the app's env from the repo's env.keys.json as Infisical
+# vault references (Dr-Wade/env-keys, deploy.md § Configuration), so Dokploy's env is never kept
+# by hand.
 name: Deploy to Dokploy
 
 on:
@@ -30,6 +34,18 @@ on:
         description: Seconds to wait for the deployment to finish.
         type: number
         default: 600
+      env-keys-env:
+        description: Environment of env.keys.json whose references to write first; empty writes nothing.
+        type: string
+        default: ''
+      env-keys-service:
+        description: Service of env.keys.json this app is, when the list declares services.
+        type: string
+        default: ''
+      env-keys-version:
+        description: Dr-Wade/env-keys tag to run.
+        type: string
+        default: v1
     secrets:
       dokploy-token:
         required: true
@@ -43,6 +59,34 @@ jobs:
       group: dokploy-${{ inputs.application-id }}
       cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v7
+        if: inputs.env-keys-env != ''
+        with:
+          sparse-checkout: env.keys.json
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/setup-node@v5
+        if: inputs.env-keys-env != ''
+        with:
+          node-version: 24
+
+      # Refuses, and so stops the deploy, when the new env would drop a variable the app has today
+      # that the list neither retires nor keeps from this environment.
+      - name: Write the Dokploy env from env.keys.json
+        if: inputs.env-keys-env != ''
+        env:
+          DOKPLOY_URL: ${{ inputs.dokploy-url }}
+          DOKPLOY_TOKEN: ${{ secrets.dokploy-token }}
+          VERSION: ${{ inputs.env-keys-version }}
+          ENV_NAME: ${{ inputs.env-keys-env }}
+          SERVICE: ${{ inputs.env-keys-service }}
+          APP: ${{ inputs.application-id }}
+          TYPE: ${{ inputs.type }}
+        run: |
+          args=(dokploy --env "$ENV_NAME" --app "$APP" --type "$TYPE")
+          [ -n "$SERVICE" ] && args+=(--service "$SERVICE")
+          npx --yes "github:Dr-Wade/env-keys#$VERSION" "${args[@]}"
+
       - uses: Dr-Wade/dokploy-deploy-action@v1
         with:
           dokploy_url: ${{ inputs.dokploy-url }}

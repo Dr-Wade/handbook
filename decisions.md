@@ -121,3 +121,16 @@ after the fact; a decision that is reversed gets a new entry.
   the runner already starts for journeys, and on the runner they cost nothing. Baselines are kept
   per platform because Chromium draws text differently on macOS and Linux, and the runner is a
   Mac: one shared set would fail on one of them every time. The rules are in `ci.md` § UI gates.
+
+- **2026-12-02 — Infisical holds every project's secrets; `env.keys.json` is the one list.** Keyway
+  stored the values for local development, but Dokploy cannot read it, so every deployed
+  environment was a second copy kept by hand in Dokploy's UI, and `.env.example` a third. They
+  drifted: a variable added in code reached one environment and not the other, and a deploy
+  failed at run time instead of at deploy time. Self-hosted Infisical replaces Keyway because
+  Dokploy (v0.30 and later) resolves its secrets natively as vault references, and Infisical syncs
+  them to GitHub Actions secrets. One project per client, so a viewer identity never reads another
+  client's secrets (scoped roles are a paid feature). The list of names lives in the repo, where
+  agents change code, and `Dr-Wade/env-keys`, extracted from the first project to move, checks
+  the code and the store against it and writes Dokploy's env from it. Repos whose runtime settings
+  live in Azure (app settings, Key Vault through a managed identity) or Dataverse stay there: moving
+  them would add a copy, not remove one.
