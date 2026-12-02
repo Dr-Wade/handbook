@@ -11,6 +11,11 @@
 #       application-id: ${{ vars.DOKPLOY_API_APP_ID }}
 #     secrets:
 #       dokploy-token: ${{ secrets.DOKPLOY_TOKEN }}
+#
+# With `infisical-path`, the action first writes the app's env as one Infisical vault reference
+# per secret in that folder (deploy.md § Configuration), and with `health-url` it waits until the
+# app reports this commit. INFISICAL_URL / INFISICAL_PROJECT_ID are org or repo variables; the
+# machine identity is a viewer synced into the repo's secrets from Infisical `ci`.
 name: Deploy to Dokploy
 
 on:
@@ -30,9 +35,35 @@ on:
         description: Seconds to wait for the deployment to finish.
         type: number
         default: 600
+      infisical-url:
+        type: string
+        default: ''
+      infisical-project-id:
+        type: string
+        default: ''
+      infisical-environment:
+        description: staging or production.
+        type: string
+        default: ''
+      infisical-path:
+        description: The app's Infisical folder, /<repo> or /<repo>/<service>; empty leaves the env alone.
+        type: string
+        default: ''
+      vault-provider:
+        description: The Dokploy secrets provider for that project and environment.
+        type: string
+        default: ''
+      health-url:
+        description: Polled after the deploy until it reports this commit; empty skips the check.
+        type: string
+        default: ''
     secrets:
       dokploy-token:
         required: true
+      infisical-client-id:
+        required: false
+      infisical-client-secret:
+        required: false
 
 jobs:
   deploy:
@@ -43,7 +74,8 @@ jobs:
       group: dokploy-${{ inputs.application-id }}
       cancel-in-progress: false
     steps:
-      - uses: Dr-Wade/dokploy-deploy-action@v1
+      # feat/infisical-env until it is released as v1.1.
+      - uses: Dr-Wade/dokploy-deploy-action@71e5e0700ba744391f04fa97a4b4828442d51464
         with:
           dokploy_url: ${{ inputs.dokploy-url }}
           api_key: ${{ secrets.dokploy-token }}
@@ -52,3 +84,12 @@ jobs:
           compose_id: ${{ inputs.type == 'compose' && inputs.application-id || '' }}
           wait_for_deployment: "true"
           deployment_timeout: ${{ inputs.deployment-timeout }}
+          infisical_url: ${{ inputs.infisical-path != '' && inputs.infisical-url || '' }}
+          infisical_client_id: ${{ secrets.infisical-client-id }}
+          infisical_client_secret: ${{ secrets.infisical-client-secret }}
+          infisical_project_id: ${{ inputs.infisical-project-id }}
+          infisical_environment: ${{ inputs.infisical-environment }}
+          infisical_path: ${{ inputs.infisical-path }}
+          vault_provider: ${{ inputs.vault-provider }}
+          health_url: ${{ inputs.health-url }}
+          expected_commit: ${{ inputs.health-url != '' && github.sha || '' }}
