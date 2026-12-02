@@ -55,28 +55,29 @@ deploy workflow is next touched.
 
 - **One image for every environment.** Runtime configuration comes from the environment and,
   for the client, from `/api/config`. The only build argument is the app version.
-- **Secrets and settings live in Infisical**, one project per client and one folder per repo,
-  with an environment per deploy target (`local`, `staging`, `production`) and `ci` for what
-  GitHub Actions needs. Self-hosted: Dokploy reads it natively, so a deployed env is never a
-  hand-kept second copy. **Identifiers** stay in Actions variables (`DOKPLOY_URL`,
-  `DOKPLOY_<SERVICE>_APP_ID`).
-- **`env.keys.json` lists every variable** the repo reads, which environment (and service) must
-  hold it, and a line saying what it is: names only.
-  [`Dr-Wade/env-keys`](https://github.com/Dr-Wade/env-keys) checks the other copies against it
-  and writes them from it:
-  - `env-keys code` (in `atlas.json#verify` and the env check): the code reads nothing the list
-    lacks.
-  - `env-keys check` (an `env-check.yml` of its own on every PR, push and daily, not a step of
-    the PR check, which Atlas-verified heads skip): each Infisical environment holds exactly the
-    list's keys. An agent can add a variable to the code but not its value, so the check stays
-    red until a person has set it.
-  - `env-keys dokploy`, from the deploy (`deploy-dokploy.yml`'s `env-keys-env` input): the app's
-    Dokploy env becomes one `${{vault.<provider>./<repo>:KEY}}` reference per key. It refuses to
-    drop a variable the app has unless the list retires it.
-  - GitHub Actions secrets come from an Infisical sync of `ci:/<repo>`, never set by hand.
-  - `pnpm env:pull` writes the local `.env` from `local`. There is no `.env.example`: the list
-    replaces it.
-- **Access**: a viewer machine identity per consumer (CI's env check, each Dokploy instance, the
+- **Secrets and settings live in Infisical**, one project per client, a folder per repo and,
+  when a repo deploys several apps, a subfolder per app (`/<repo>/<app>`) that imports the keys
+  they share from `/<repo>/_shared`. Environments: `local`, `staging`, `production`, and `ci` for
+  what GitHub Actions needs. **Identifiers** stay in Actions variables (`DOKPLOY_URL`,
+  `DOKPLOY_<SERVICE>_APP_ID`, `INFISICAL_URL`, `INFISICAL_PROJECT_ID`).
+- **The app's config schema is the list of its variables.** It is validated at boot (Nest
+  `ConfigModule` with a schema, or zod in `config.ts`), and a missing required variable stops the
+  process with its name. A setting that differs between environments (a mail sink, a mode, an
+  outside system's URL) has no default, so a deployed app never runs silently on one. Adding a
+  variable is a schema change plus a value in each environment's folder; an agent can do the
+  first, a person does the second.
+- **Dokploy's env is written by the deploy, never by hand.** Dokploy resolves Infisical secrets
+  itself as `${{vault.<provider>./<folder>:KEY}}` references, one per key. Before each redeploy,
+  [`dokploy-deploy-action`](https://github.com/Dr-Wade/dokploy-deploy-action)'s Infisical inputs
+  write one reference per secret in the app's folder (names only, values never pass through the
+  job). A variable with no value fails the deploy, not the running app: Dokploy refuses a missing
+  reference, and the new container refuses to boot without a required variable while Swarm keeps
+  the old one serving. `health_url` with `expected_commit` turns that into a red pipeline.
+- **GitHub Actions secrets** come from an Infisical sync of `ci:/<repo>`, never set by hand.
+- **Local development** reads `.infisical.yaml` at the root (instance, project, `local`, folder):
+  `infisical run -- pnpm dev`, or `infisical export > .env`. There is no `.env.example`: the
+  schema documents the variables.
+- **Access**: a viewer machine identity per consumer (CI, each Dokploy instance's provider, the
   agent runner's previews). A viewer reads the whole project, so a project never spans clients.
   Values are entered by people, in Infisical's UI; nothing prints one.
 

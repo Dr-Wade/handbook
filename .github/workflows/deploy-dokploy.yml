@@ -12,9 +12,10 @@
 #     secrets:
 #       dokploy-token: ${{ secrets.DOKPLOY_TOKEN }}
 #
-# With `env-keys-env`, it first writes the app's env from the repo's env.keys.json as Infisical
-# vault references (Dr-Wade/env-keys, deploy.md § Configuration), so Dokploy's env is never kept
-# by hand.
+# With `infisical-path`, the action first writes the app's env as one Infisical vault reference
+# per secret in that folder (deploy.md § Configuration), and with `health-url` it waits until the
+# app reports this commit. INFISICAL_URL / INFISICAL_PROJECT_ID are org or repo variables; the
+# machine identity is a viewer synced into the repo's secrets from Infisical `ci`.
 name: Deploy to Dokploy
 
 on:
@@ -34,21 +35,35 @@ on:
         description: Seconds to wait for the deployment to finish.
         type: number
         default: 600
-      env-keys-env:
-        description: Environment of env.keys.json whose references to write first; empty writes nothing.
+      infisical-url:
         type: string
         default: ''
-      env-keys-service:
-        description: Service of env.keys.json this app is, when the list declares services.
+      infisical-project-id:
         type: string
         default: ''
-      env-keys-version:
-        description: Dr-Wade/env-keys tag to run.
+      infisical-environment:
+        description: staging or production.
         type: string
-        default: v1.0.2
+        default: ''
+      infisical-path:
+        description: The app's Infisical folder, /<repo> or /<repo>/<service>; empty leaves the env alone.
+        type: string
+        default: ''
+      vault-provider:
+        description: The Dokploy secrets provider for that project and environment.
+        type: string
+        default: ''
+      health-url:
+        description: Polled after the deploy until it reports this commit; empty skips the check.
+        type: string
+        default: ''
     secrets:
       dokploy-token:
         required: true
+      infisical-client-id:
+        required: false
+      infisical-client-secret:
+        required: false
 
 jobs:
   deploy:
@@ -59,35 +74,8 @@ jobs:
       group: dokploy-${{ inputs.application-id }}
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v7
-        if: inputs.env-keys-env != ''
-        with:
-          sparse-checkout: env.keys.json
-          sparse-checkout-cone-mode: false
-
-      - uses: actions/setup-node@v5
-        if: inputs.env-keys-env != ''
-        with:
-          node-version: 24
-
-      # Refuses, and so stops the deploy, when the new env would drop a variable the app has today
-      # that the list neither retires nor keeps from this environment.
-      - name: Write the Dokploy env from env.keys.json
-        if: inputs.env-keys-env != ''
-        env:
-          DOKPLOY_URL: ${{ inputs.dokploy-url }}
-          DOKPLOY_TOKEN: ${{ secrets.dokploy-token }}
-          VERSION: ${{ inputs.env-keys-version }}
-          ENV_NAME: ${{ inputs.env-keys-env }}
-          SERVICE: ${{ inputs.env-keys-service }}
-          APP: ${{ inputs.application-id }}
-          TYPE: ${{ inputs.type }}
-        run: |
-          args=(dokploy --env "$ENV_NAME" --app "$APP" --type "$TYPE")
-          [ -n "$SERVICE" ] && args+=(--service "$SERVICE")
-          npx --yes "github:Dr-Wade/env-keys#$VERSION" "${args[@]}"
-
-      - uses: Dr-Wade/dokploy-deploy-action@v1
+      # feat/infisical-env until it is released as v1.1.
+      - uses: Dr-Wade/dokploy-deploy-action@71e5e0700ba744391f04fa97a4b4828442d51464
         with:
           dokploy_url: ${{ inputs.dokploy-url }}
           api_key: ${{ secrets.dokploy-token }}
@@ -96,3 +84,12 @@ jobs:
           compose_id: ${{ inputs.type == 'compose' && inputs.application-id || '' }}
           wait_for_deployment: "true"
           deployment_timeout: ${{ inputs.deployment-timeout }}
+          infisical_url: ${{ inputs.infisical-path != '' && inputs.infisical-url || '' }}
+          infisical_client_id: ${{ secrets.infisical-client-id }}
+          infisical_client_secret: ${{ secrets.infisical-client-secret }}
+          infisical_project_id: ${{ inputs.infisical-project-id }}
+          infisical_environment: ${{ inputs.infisical-environment }}
+          infisical_path: ${{ inputs.infisical-path }}
+          vault_provider: ${{ inputs.vault-provider }}
+          health_url: ${{ inputs.health-url }}
+          expected_commit: ${{ inputs.health-url != '' && github.sha || '' }}
