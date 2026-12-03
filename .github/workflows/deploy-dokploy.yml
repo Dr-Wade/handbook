@@ -9,13 +9,15 @@
 #     with:
 #       dokploy-url: ${{ vars.DOKPLOY_URL }}
 #       application-id: ${{ vars.DOKPLOY_API_APP_ID }}
-#     secrets:
-#       dokploy-token: ${{ secrets.DOKPLOY_TOKEN }}
+#       infisical-url: ${{ vars.INFISICAL_URL }}
+#       infisical-project-id: ${{ vars.INFISICAL_PROJECT_ID }}
+#       infisical-identity-id: ${{ vars.INFISICAL_IDENTITY_ID }}
 #
-# With `infisical-path`, the action first writes the app's env as one Infisical vault reference
+# The caller's job must grant `permissions: id-token: write`. The job logs in to Infisical with
+# its GitHub OIDC token and reads DOKPLOY_TOKEN from `ci:<infisical-ci-path>`, so the repo stores
+# no secret. With `infisical-path`, the action then writes the app's env as one vault reference
 # per secret in that folder (deploy.md § Configuration), and with `health-url` it waits until the
-# app reports this commit. INFISICAL_URL / INFISICAL_PROJECT_ID are org or repo variables; the
-# machine identity is a viewer synced into the repo's secrets from Infisical `ci`.
+# app reports this commit. A repo not on Infisical yet passes `secrets: dokploy-token` instead.
 name: Deploy to Dokploy
 
 on:
@@ -41,6 +43,14 @@ on:
       infisical-project-id:
         type: string
         default: ''
+      infisical-identity-id:
+        description: Machine identity the job logs in as with its GitHub OIDC token.
+        type: string
+        default: ''
+      infisical-ci-path:
+        description: Folder of the ci environment holding DOKPLOY_TOKEN.
+        type: string
+        default: /
       infisical-environment:
         description: staging or production.
         type: string
@@ -59,34 +69,41 @@ on:
         default: ''
     secrets:
       dokploy-token:
-        required: true
-      infisical-client-id:
-        required: false
-      infisical-client-secret:
         required: false
 
 jobs:
   deploy:
     runs-on: ubuntu-slim
     timeout-minutes: 14
+    permissions:
+      contents: read
+      id-token: write
     # One deploy per app at a time, never cancelled half way (deploy.md).
     concurrency:
       group: dokploy-${{ inputs.application-id }}
       cancel-in-progress: false
     steps:
-      # feat/infisical-env until it is released as v1.1.
-      - uses: Dr-Wade/dokploy-deploy-action@71e5e0700ba744391f04fa97a4b4828442d51464
+      - name: CI secrets from Infisical
+        if: ${{ inputs.infisical-identity-id != '' }}
+        uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
+        with:
+          method: oidc
+          identity-id: ${{ inputs.infisical-identity-id }}
+          domain: ${{ inputs.infisical-url }}
+          project-id: ${{ inputs.infisical-project-id }}
+          env-slug: ci
+          secret-path: ${{ inputs.infisical-ci-path }}
+      - uses: Dr-Wade/dokploy-deploy-action@v1.2.0
         with:
           dokploy_url: ${{ inputs.dokploy-url }}
-          api_key: ${{ secrets.dokploy-token }}
+          api_key: ${{ secrets.dokploy-token || env.DOKPLOY_TOKEN }}
           type: ${{ inputs.type }}
           application_id: ${{ inputs.type == 'application' && inputs.application-id || '' }}
           compose_id: ${{ inputs.type == 'compose' && inputs.application-id || '' }}
           wait_for_deployment: "true"
           deployment_timeout: ${{ inputs.deployment-timeout }}
           infisical_url: ${{ inputs.infisical-path != '' && inputs.infisical-url || '' }}
-          infisical_client_id: ${{ secrets.infisical-client-id }}
-          infisical_client_secret: ${{ secrets.infisical-client-secret }}
+          infisical_identity_id: ${{ inputs.infisical-identity-id }}
           infisical_project_id: ${{ inputs.infisical-project-id }}
           infisical_environment: ${{ inputs.infisical-environment }}
           infisical_path: ${{ inputs.infisical-path }}
