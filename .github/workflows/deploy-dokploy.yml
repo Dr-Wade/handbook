@@ -74,8 +74,7 @@ jobs:
       group: dokploy-${{ inputs.application-id }}
       cancel-in-progress: false
     steps:
-      # feat/infisical-env until it is released as v1.1.
-      - uses: Dr-Wade/dokploy-deploy-action@71e5e0700ba744391f04fa97a4b4828442d51464
+      - uses: Dr-Wade/dokploy-deploy-action@v1.1.0
         with:
           dokploy_url: ${{ inputs.dokploy-url }}
           api_key: ${{ secrets.dokploy-token }}
