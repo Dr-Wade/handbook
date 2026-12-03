@@ -93,7 +93,7 @@ jobs:
           project-id: ${{ inputs.infisical-project-id }}
           env-slug: ci
           secret-path: ${{ inputs.infisical-ci-path }}
-      - uses: Dr-Wade/dokploy-deploy-action@f9f08c155e5184ae409889fe217b90b9113f8a01 # feat/oidc-login, until v1.2.0
+      - uses: Dr-Wade/dokploy-deploy-action@v1.2.0
         with:
           dokploy_url: ${{ inputs.dokploy-url }}
           api_key: ${{ secrets.dokploy-token || env.DOKPLOY_TOKEN }}
