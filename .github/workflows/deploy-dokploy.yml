@@ -93,7 +93,7 @@ jobs:
           project-id: ${{ inputs.infisical-project-id }}
           env-slug: ci
           secret-path: ${{ inputs.infisical-ci-path }}
-      - uses: Dr-Wade/dokploy-deploy-action@v1.2.0
+      - uses: Dr-Wade/dokploy-deploy-action@v1.3.0
         with:
           dokploy_url: ${{ inputs.dokploy-url }}
           api_key: ${{ secrets.dokploy-token || env.DOKPLOY_TOKEN }}
