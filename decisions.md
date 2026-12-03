@@ -136,3 +136,12 @@ after the fact; a decision that is reversed gets a new entry.
   doesn't use. Apps validate their config at boot, the standard way, and deploys wait for the new
   commit to serve. Repos whose runtime settings live in Azure (app settings, Key Vault through a
   managed identity) or Dataverse stay there: moving them would add a copy, not remove one.
+
+- **2026-12-03 — CI reads its secrets from Infisical over GitHub OIDC; GitHub stores none.**
+  The first plan synced `ci:/<repo>` into each repo's GitHub secrets, which put one long-lived
+  client secret in every repo, needed a sync and a folder per repo, and let a sync delete any
+  GitHub secret it didn't hold. Organization secrets would have needed one sync per org, but
+  GitHub's free plan doesn't share them with private repos. With OIDC the job's own token is the
+  credential: nothing is copied, and the identity's claims limit logins to named repositories
+  and their deploy branches. The Dokploy providers stay on universal auth: Dokploy's Infisical
+  provider takes only a client id and secret.

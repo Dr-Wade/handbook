@@ -73,12 +73,17 @@ deploy workflow is next touched.
   job). A variable with no value fails the deploy, not the running app: Dokploy refuses a missing
   reference, and the new container refuses to boot without a required variable while Swarm keeps
   the old one serving. `health_url` with `expected_commit` turns that into a red pipeline.
-- **GitHub Actions secrets** come from an Infisical sync of `ci:/<repo>`, never set by hand.
+- **CI secrets** live in Infisical's `ci` environment and GitHub stores none. A job logs in with
+  its GitHub OIDC token (`permissions: id-token: write`, the identity in the `INFISICAL_IDENTITY_ID`
+  variable) and reads them at run time with `Infisical/secrets-action`. `ci:/` holds what every
+  repo of the project needs (`DOKPLOY_TOKEN`); a repo with secrets of its own gets
+  `ci:/<repo>`, which imports `/`. The identity's OIDC claims name the repositories and the
+  branches that deploy, so a workflow anywhere else can't log in.
 - **Local development** reads `.infisical.yaml` at the root (instance, project, `local`, folder):
   `infisical run -- pnpm dev`, or `infisical export > .env`. There is no `.env.example`: the
   schema documents the variables.
-- **Access**: a viewer machine identity per consumer (CI, each Dokploy instance's provider, the
-  agent runner's previews). A viewer reads the whole project, so a project never spans clients.
+- **Access**: a viewer machine identity per consumer (CI over OIDC, each Dokploy instance's
+  provider, the agent runner's previews). A viewer reads the whole project, so a project never spans clients.
   Values are entered by people, in Infisical's UI; nothing prints one.
 
 - **Routing** is the reverse proxy's job: `<domain>/api/*` to the API, everything else to the
