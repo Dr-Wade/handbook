@@ -160,6 +160,19 @@ after the fact; a decision that is reversed gets a new entry.
   raw colours fail lint. A rule against raw `<button>`s was tried and dropped: most are legitimate
   (menu items, rows that expand), and lint cannot tell them from a hand-made control.
 
+- **2026-12-04 — OpenVue replaces PrimeVue; Reka UI is the fallback.** PrimeVue was held at 4
+  (2026-11-04) because its next majors need a licence. The same app was rebuilt on three
+  candidates and deployed side by side: OpenVue, Reka UI with a component layer of our own, and
+  shadcn-vue. OpenVue, an MIT fork of PrimeVue 4.5, took its codemod and renames only, with no
+  API differences: presets, `--p-` variables, `p-` classes and services carried over, so an
+  org's existing preset and CSS keep its look. A tuned preset also answered the complaint that
+  PrimeVue apps all look alike: most of that came from the default preset, not the library. Reka
+  UI gave the cleanest re-theming per org and a smaller bundle, at the cost of owning every
+  component, the data table included. shadcn-vue is Reka plus generated code to own, and its CLI
+  and defaults needed the most fixing. OpenVue is younger than the library it forks, so Reka UI
+  stays the fallback: move when OpenVue stops shipping releases, falls behind a Vue minor, or
+  changes its licence.
+
 - **2026-12-07 — One identity per app writes its head; tabs read «Page — App».** An org's apps
   had drifted: one with a full icon set and manifest, one with a single PNG, two with the
   browser's default globe, two sharing an identical icon, and titles in three formats (one app
