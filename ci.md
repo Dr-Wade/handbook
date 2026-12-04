@@ -250,39 +250,39 @@ Playwright is the most expensive suite per test, so it holds only what needs a r
 
 ## UI gates
 
-Every app with a web UI runs two gates against its running app: an accessibility check and
-visual baselines. They run in Atlas's `verify`, before every review round, and in no workflow:
-on the runner they cost nothing, and they need the seeded sandbox Atlas already knows how to
-start.
+Every app with a web UI has three, and none of them compares screenshots:
 
+- **Design-system lint**: the `ui` block of [`@drwade/eslint-config`](https://github.com/Dr-Wade/eslint-config)
+  fails on a colour typed in place of a token (a Tailwind palette class such as `text-gray-500`,
+  an arbitrary `bg-[#1f2937]`, a `"#fff"` in code). It runs in `pnpm lint`, so the PR check sees
+  a person's change and `verify` sees Atlas's. The file that defines the tokens is exempted in the
+  project's ESLint config, and a fixed colour that must not follow the theme (a QR code) is
+  disabled on its line with the reason.
 - **Accessibility**: axe (`@axe-core/playwright`, WCAG 2.1 A + AA, contrast included) on every
-  page each role works on, at desktop and phone width, plus the states a page alone does not
-  show (an open dialog, a menu, a search with results). A violation fails the gate. A disabled
-  rule carries its reason on the line above it.
-- **Visual baselines**: Playwright `toHaveScreenshot` of the pages whose content the seed keeps
-  still, at desktop and phone width, committed next to the specs. Pages that show dates the seed
-  sets relative to today stay out (axe only). Anything that moves on its own (a measured latency,
-  a clock) carries `data-volatile` and is masked. Tolerance: `threshold: 0.1`,
-  `maxDiffPixelRatio: 0.001`, so a changed text colour or a 1 px shift fails and anti-aliasing
-  does not.
-- **Baselines per platform** (`{platform}` in `snapshotPathTemplate`). Chromium draws text
-  differently on macOS, where the runner is, than on Linux. A platform with no baseline for a
-  page records one and passes, and the runner prints the files to commit; from the next run on,
-  it compares.
+  page each role works on, at desktop and phone width, in each theme the app has, plus the states
+  a page alone does not show (an open dialog, a menu, a search with results). A violation fails
+  the gate. A disabled rule carries its reason on the line above it. Axe's contrast rule checks
+  the colours actually drawn; there is no separate contrast test on the tokens.
+- **Atlas's UI check**: after the code review, an agent opens the screens the change touches at
+  desktop and phone width and sends back what is visibly broken (cut-off text, a control that does
+  nothing, console errors), never taste. It needs nothing in the repo beyond what Atlas needs to
+  show the app: a preview recipe or an `atlas.json#sandbox`.
+
+How axe runs:
+
+- **In Atlas's `verify`, not in a workflow**: it needs the seeded app, which the runner already
+  knows how to start, and on the runner it costs nothing.
 - **One command, one private copy of the app**: `pnpm test:gates` picks free ports, starts the
   app's services on them (its own database, through the `atlas.json#sandbox` recipe where the
-  project has one), seeds and signs its users in, runs both gates and stops everything it
-  started, so worktrees running it at once never collide. Exit 0 passed, 1 a gate failed, 3 the
-  environment did not come up; `verify` lists it with `"retryOn": [1]`, so a broken environment
-  fails the run instead of burning fix rounds. Where there is a sandbox, the same Playwright
-  config is a `sandbox.scripted` check too, so journey rounds run the gates against it.
+  project has one), seeds and signs its users in, runs axe and stops everything it started, so
+  worktrees running it at once never collide. Exit 0 passed, 1 a gate failed, 3 the environment
+  did not come up; `verify` lists it with `"retryOn": [1]`, so a broken environment fails the run
+  instead of burning fix rounds. Where there is a sandbox, the same Playwright config is a
+  `sandbox.scripted` check too, so journey rounds run it against the sandbox.
 - **Tests that need a database get a private one in `verify`** the same way (the starter's
   `scripts/with-services.mjs <command>`): never the developer's, never a shared port.
-- **The starter has it**: `e2e/gates/`, `scripts/services.mjs` and the `atlas.json` entries.
-- **A change meant to look different** rewrites its baselines in the same PR
-  (`pnpm test:gates:update`), and the PR shows the before and after images. A focused check
-  (`.atlas/checks/visual-baselines.md`) asks whether the diff explains each changed baseline, and
-  flags a deleted baseline, a new mask or a loosened tolerance that gives no reason.
+- **The starter has all of it**: the `ui` block in `eslint.config.js`, `e2e/gates/`,
+  `scripts/services.mjs` and the `atlas.json` entries.
 
 ## Coverage
 

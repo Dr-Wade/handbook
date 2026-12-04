@@ -145,3 +145,17 @@ after the fact; a decision that is reversed gets a new entry.
   credential: nothing is copied, and the identity's claims limit logins to named repositories
   and their deploy branches. The Dokploy providers stay on universal auth: Dokploy's Infisical
   provider takes only a client id and secret.
+
+- **2026-12-04 — UI gates without screenshot comparison; design-system lint in every app.**
+  Committed visual baselines (2026-12-01) are dropped. Most changes to an app built by Atlas
+  change how it looks on purpose, so a baseline diff was nearly always expected and would be
+  approved without being read; one token change rewrote every image, twice, once per platform;
+  and an agent seeing a failed baseline could not tell whether to update it or undo the design.
+  What stays catches what can be decided without a reference image: axe on the running app,
+  Atlas's UI check for what is visibly broken, and a lint block in the shared ESLint config for a
+  colour that bypasses the tokens. The lint block uses ESLint's own rules (`vue/no-restricted-class`,
+  `no-restricted-syntax`) rather than a package of its own. Two pieces of Atlas's console were
+  left out: a contrast test on the tokens, since axe checks the colours actually drawn, and an
+  advisory AI check for primitives overridden at a call site, too narrow to earn a run's time once
+  raw colours fail lint. A rule against raw `<button>`s was tried and dropped: most are legitimate
+  (menu items, rows that expand), and lint cannot tell them from a hand-made control.
