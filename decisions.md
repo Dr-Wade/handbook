@@ -145,3 +145,16 @@ after the fact; a decision that is reversed gets a new entry.
   credential: nothing is copied, and the identity's claims limit logins to named repositories
   and their deploy branches. The Dokploy providers stay on universal auth: Dokploy's Infisical
   provider takes only a client id and secret.
+
+- **2026-12-04 — OpenVue replaces PrimeVue; Reka UI is the fallback.** PrimeVue was held at 4
+  (2026-11-04) because its next majors need a licence. The same app was rebuilt on three
+  candidates and deployed side by side: OpenVue, Reka UI with a component layer of our own, and
+  shadcn-vue. OpenVue, an MIT fork of PrimeVue 4.5, took its codemod and renames only, with no
+  API differences: presets, `--p-` variables, `p-` classes and services carried over, so an
+  org's existing preset and CSS keep its look. A tuned preset also answered the complaint that
+  PrimeVue apps all look alike: most of that came from the default preset, not the library. Reka
+  UI gave the cleanest re-theming per org and a smaller bundle, at the cost of owning every
+  component, the data table included. shadcn-vue is Reka plus generated code to own, and its CLI
+  and defaults needed the most fixing. OpenVue is younger than the library it forks, so Reka UI
+  stays the fallback: move when OpenVue stops shipping releases, falls behind a Vue minor, or
+  changes its licence.

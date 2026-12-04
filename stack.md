@@ -42,7 +42,7 @@ changes with it.
 | Routing, state | vue-router, Pinia (UI state only) | 5 / 4 |
 | Server state | TanStack Query; TanStack DB when the app works offline | 5 / 0.x |
 | Styling | Tailwind via its Vite plugin (no PostCSS) | 4 |
-| Components | PrimeVue (Aura preset, `definePreset`), primeicons | 4 / 7, held |
+| Components | OpenVue (Aura preset, `definePreset`), OpenIcons | 1 / 1 |
 | i18n | vue-i18n | 11 |
 | Unit tests | Vitest | 5 |
 | E2E | Playwright | 1.x |
@@ -55,9 +55,6 @@ changes with it.
 
 ### Held back on purpose
 
-- **PrimeVue 4, `@primeuix/themes` 2, primeicons 7.** Their next majors (PrimeUI) are no longer
-  MIT: a licence key per project, free only for small organisations. Stay on the last MIT majors
-  until a project decides to license or to change library; Renovate rules keep them there.
 - **TypeScript 7 needs three workarounds**, each to drop when its tool catches up:
   the root `typescript` stays on 6.0 because typescript-eslint loads it and supports < 6.1;
   `vue-tsc` runs through a small script that hands it `@typescript/typescript6`, since
@@ -114,6 +111,12 @@ A small app drops `worker`, `queues` and `docs`. A single-tenant app drops the t
 - **Forms** use a small `useForm()` composable with Zod validation, the same schemas the API uses.
 - **Runtime config comes from `/api/config`**, not from build-time env: one image runs in every
   environment.
+- **Components come from OpenVue**, the MIT fork of PrimeVue 4. A PrimeVue 4 app moves with
+  `npx @openvue/migrate` plus the icon import (`@openvue/openicons/primeicons.css`): the presets,
+  `--p-` variables, `p-` classes and services are unchanged, so an existing preset and its CSS
+  keep their look. `tailwindcss-primeui` keeps working on the `--p-` variables. Keep a later move
+  to Reka UI cheap: an org's look lives in its preset and semantic tokens, never in palette
+  classes scattered through pages.
 - **A PWA only when the app is used on phones or offline**, and then it gets a manifest, icons, a
   service worker that never caches API responses by accident, and an offline page.
 
