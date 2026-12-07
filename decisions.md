@@ -159,3 +159,13 @@ after the fact; a decision that is reversed gets a new entry.
   advisory AI check for primitives overridden at a call site, too narrow to earn a run's time once
   raw colours fail lint. A rule against raw `<button>`s was tried and dropped: most are legitimate
   (menu items, rows that expand), and lint cannot tell them from a hand-made control.
+
+- **2026-12-07 — One identity per app writes its head; tabs read «Page — App».** An org's apps
+  had drifted: one with a full icon set and manifest, one with a single PNG, two with the
+  browser's default globe, two sharing an identical icon, and titles in three formats (one app
+  appended its environment, where a narrow tab cut it off). Each app now has an entry in one
+  identity file next to the org's design tokens, and a Vite plugin generates the head and the
+  files from it, so there is nothing left to copy by hand and nothing to drift. Icons are the
+  org's mark recoloured onto one background per app, so the apps stay one family and remain
+  distinguishable in a tab strip or on a home screen. The environment goes in front of the title
+  (`[dev] `), where a tab still shows it.

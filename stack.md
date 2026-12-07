@@ -114,6 +114,16 @@ A small app drops `worker`, `queues` and `docs`. A single-tenant app drops the t
 - **Forms** use a small `useForm()` composable with Zod validation, the same schemas the API uses.
 - **Runtime config comes from `/api/config`**, not from build-time env: one image runs in every
   environment.
+- **The head has one author.** An org's apps share one identity file (name, short name,
+  description, language, audience, the colour its icon sits on) and a Vite plugin that writes
+  `<html lang>`, `<title>`, the icons, the web manifest, `noindex` for an internal app and the
+  Open Graph tags from it. `index.html` keeps only its charset and viewport; the plugin fails the
+  build when it finds its own `<title>` or icon. Icons are generated from the org's mark, one
+  background colour per app, never drawn per app.
+- **Tab titles read «Page — App»**, most specific first because a narrow tab cuts from the right,
+  with `[dev] ` in front outside production. Every route carries a title in its `meta`, and a
+  router test fails on one that doesn't; a record's page puts the record's name first once it
+  has loaded.
 - **A PWA only when the app is used on phones or offline**, and then it gets a manifest, icons, a
   service worker that never caches API responses by accident, and an offline page.
 
