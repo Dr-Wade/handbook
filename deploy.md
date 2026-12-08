@@ -73,6 +73,13 @@ deploy workflow is next touched.
   job). A variable with no value fails the deploy, not the running app: Dokploy refuses a missing
   reference, and the new container refuses to boot without a required variable while Swarm keeps
   the old one serving. `health_url` with `expected_commit` turns that into a red pipeline.
+- **The deploy knows the names the app can't boot without.** They sit next to the workflows, a
+  JSON array per deployed service (`.github/env-required/<service>.json`; a single-service repo
+  may keep one `.github/env-required.json`), and a test checks each against the config schema's
+  required keys, so the two can't drift. The deploy passes it as
+  `required_env_file` (`required-env-file` to `deploy-dokploy.yml`): when the Infisical folder
+  lacks one, the deploy fails naming it, before the env is written or the app redeployed. Names
+  only: a value that is blank or invalid still shows as the app's own boot error.
 - **CI secrets** live in Infisical's `ci` environment and GitHub stores none. A job logs in with
   its GitHub OIDC token (`permissions: id-token: write`, the identity in the `INFISICAL_IDENTITY_ID`
   variable) and reads them at run time with `Infisical/secrets-action`. `ci:/` holds what every
