@@ -169,3 +169,12 @@ after the fact; a decision that is reversed gets a new entry.
   org's mark recoloured onto one background per app, so the apps stay one family and remain
   distinguishable in a tab strip or on a home screen. The environment goes in front of the title
   (`[dev] `), where a tab still shows it.
+
+- **2026-12-08 — The deploy checks the app's required variable names before it writes the env.**
+  A variable a new release made required, set in no environment, took a staging deploy down to a
+  health timeout: Dokploy reported the deployment done, the new container refused to boot, Swarm
+  kept the old one, and the cause was only in the container's log. A per-repo check that logged in
+  to the vault and compared names was written once and dropped: it copied the deploy action's
+  vault code into the app. The action now takes the list itself (`required_env_file`) and fails
+  before writing anything when the folder lacks a name. The list sits next to the workflows and a
+  test ties it to the config schema; names only, since nothing in CI reads a value.

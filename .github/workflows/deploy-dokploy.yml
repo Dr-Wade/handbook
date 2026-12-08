@@ -12,6 +12,7 @@
 #       infisical-url: ${{ vars.INFISICAL_URL }}
 #       infisical-project-id: ${{ vars.INFISICAL_PROJECT_ID }}
 #       infisical-identity-id: ${{ vars.INFISICAL_IDENTITY_ID }}
+#       required-env-file: .github/env-required/api.json   # with infisical-path
 #
 # The caller's job must grant `permissions: id-token: write`. The job logs in to Infisical with
 # its GitHub OIDC token and reads DOKPLOY_TOKEN from `ci:<infisical-ci-path>`, so the repo stores
@@ -67,6 +68,14 @@ on:
         description: Polled after the deploy until it reports this commit; empty skips the check.
         type: string
         default: ''
+      required-env:
+        description: Names the app can't boot without (commas, spaces or newlines); with infisical-path, the deploy stops before writing the env when the folder lacks one.
+        type: string
+        default: ''
+      required-env-file:
+        description: The same as a file in the caller's repo, one name per line or a JSON array; checked out for the action.
+        type: string
+        default: ''
     secrets:
       dokploy-token:
         required: false
@@ -93,7 +102,14 @@ jobs:
           project-id: ${{ inputs.infisical-project-id }}
           env-slug: ci
           secret-path: ${{ inputs.infisical-ci-path }}
-      - uses: Dr-Wade/dokploy-deploy-action@v1.3.1
+      # The caller's list of required names, and nothing else of the repo.
+      - name: Required env list
+        if: ${{ inputs.required-env-file != '' }}
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: ${{ inputs.required-env-file }}
+          sparse-checkout-cone-mode: false
+      - uses: Dr-Wade/dokploy-deploy-action@v1.4.0
         with:
           dokploy_url: ${{ inputs.dokploy-url }}
           api_key: ${{ secrets.dokploy-token || env.DOKPLOY_TOKEN }}
@@ -108,5 +124,7 @@ jobs:
           infisical_environment: ${{ inputs.infisical-environment }}
           infisical_path: ${{ inputs.infisical-path }}
           vault_provider: ${{ inputs.vault-provider }}
+          required_env: ${{ inputs.required-env }}
+          required_env_file: ${{ inputs.required-env-file }}
           health_url: ${{ inputs.health-url }}
           expected_commit: ${{ inputs.health-url != '' && github.sha || '' }}
