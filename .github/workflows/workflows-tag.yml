@@ -1,0 +1,46 @@
+# Keeps the `workflows-v1` tag on the newest shared workflows. Repos call them at that tag
+# (ci.md, «Workflow files»), so a compatible change reaches every repo when it is merged here,
+# and none has to move a pin.
+#
+# A change a caller would have to follow (a required input, a removed one, a permission the
+# caller must now grant) is a new major instead: the same PR sets MAJOR to the next one, so
+# `workflows-v1` stays where it was for the repos still on it, and says the change in ci.md.
+#
+# Not a shared workflow: nothing calls it.
+name: Workflows tag
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/**']
+
+concurrency:
+  group: workflows-tag
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  MAJOR: v1
+
+jobs:
+  tag:
+    # ubuntu-latest for its gh; the job takes seconds.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Through the API, so the job needs no checkout.
+      - name: Move workflows-${{ env.MAJOR }} to this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          ref="tags/workflows-${MAJOR}"
+          if gh api "repos/${REPO}/git/ref/${ref}" --silent 2>/dev/null; then
+            gh api -X PATCH "repos/${REPO}/git/refs/${ref}" -f sha="${SHA}" -F force=true --silent
+          else
+            gh api -X POST "repos/${REPO}/git/refs" -f ref="refs/${ref}" -f sha="${SHA}" --silent
+          fi
+          echo "workflows-${MAJOR} → ${SHA}" >> "$GITHUB_STEP_SUMMARY"

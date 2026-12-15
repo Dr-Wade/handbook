@@ -86,6 +86,11 @@ deploy workflow is next touched.
   repo of the project needs (`DOKPLOY_TOKEN`); a repo with secrets of its own gets
   `ci:/<repo>`, which imports `/`. The identity's OIDC claims name the repositories and the
   branches that deploy, so a workflow anywhere else can't log in.
+- **A secret the image build needs** (a read-only token for a private git dependency, such as a
+  company's private design repo) is a CI secret too, in `ci:/<repo>`. `publish-image.yml` reads
+  it the same way and mounts it as a BuildKit secret (`secret-envs`), never a build argument: a
+  build argument stays in the image's history. The repo's own PR check and suite read it with
+  `Infisical/secrets-action` in the job that installs.
 - **Local development** reads `.infisical.yaml` at the root (instance, project, `local`, folder):
   `infisical run -- pnpm dev`, or `infisical export > .env`. There is no `.env.example`: the
   schema documents the variables.
