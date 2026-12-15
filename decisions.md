@@ -191,3 +191,15 @@ after the fact; a decision that is reversed gets a new entry.
   vault code into the app. The action now takes the list itself (`required_env_file`) and fails
   before writing anything when the folder lacks a name. The list sits next to the workflows and a
   test ties it to the config schema; names only, since nothing in CI reads a value.
+
+- **2026-12-15 — The `workflows-v1` tag exists and follows `main`; build secrets come from
+  Infisical.** `ci.md` had always told repos to call the shared workflows at `workflows-v1`, but
+  the tag was never made, so each repo pinned a commit of its own and fell behind. A tag that a
+  person moves after each merge would fall behind the same way; a workflow moves it when the
+  workflows change, and a change callers must follow is a new major rather than a moved tag.
+  `publish-image.yml` took build secrets only from the caller's GitHub secrets, so a repo needing
+  one (a token for a private design repo) had to store it in GitHub against `deploy.md`; it now
+  logs in to Infisical with the job's OIDC token, as `deploy-dokploy.yml` does. That makes
+  `id-token: write` a permission every caller grants; it went in with the tag's first move, and
+  the repos already calling the tag were written to grant it.
+

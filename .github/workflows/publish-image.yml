@@ -7,10 +7,24 @@
 #     uses: Dr-Wade/handbook/.github/workflows/publish-image.yml@workflows-v1
 #     with: { service: api, tag: dev, target: api }
 #
-# The caller grants `packages: write`. The image is
-# ghcr.io/<owner>/<repo>/<service>, lower-cased, tagged with the commit sha and
-# the environment tag (dev, latest, …). Production is promoted from the sha
-# tag with promote-image.yml, not rebuilt.
+# The caller grants `packages: write` and `id-token: write` (the Infisical login
+# below). The image is ghcr.io/<owner>/<repo>/<service>, lower-cased, tagged with
+# the commit sha and the environment tag (dev, latest, …). Production is promoted
+# from the sha tag with promote-image.yml, not rebuilt.
+#
+# A build that needs a secret (a read-only token for a private dependency) reads
+# it from Infisical's ci environment, as deploy-dokploy.yml reads DOKPLOY_TOKEN:
+# the job logs in with its GitHub OIDC token, and `secret-envs` mounts the named
+# values as BuildKit secrets (RUN --mount=type=secret,id=<id>). GitHub stores none.
+#
+#     with:
+#       service: app
+#       tag: latest
+#       infisical-url: ${{ vars.INFISICAL_URL }}
+#       infisical-project-id: ${{ vars.INFISICAL_PROJECT_ID }}
+#       infisical-identity-id: ${{ vars.INFISICAL_IDENTITY_ID }}
+#       infisical-ci-path: /<repo>
+#       secret-envs: design_token=DESIGN_READ_TOKEN
 name: Publish image
 
 on:
@@ -42,9 +56,27 @@ on:
       platforms:
         type: string
         default: linux/amd64
+      infisical-url:
+        type: string
+        default: ''
+      infisical-project-id:
+        type: string
+        default: ''
+      infisical-identity-id:
+        description: Machine identity the job logs in as with its GitHub OIDC token; empty skips the login.
+        type: string
+        default: ''
+      infisical-ci-path:
+        description: Folder of the ci environment holding the build's secrets.
+        type: string
+        default: /
+      secret-envs:
+        description: Newline-separated id=NAME, a build secret id and the Infisical secret it takes.
+        type: string
+        default: ''
     secrets:
       build-secrets:
-        description: Newline-separated id=value, mounted with RUN --mount=type=secret.
+        description: Newline-separated id=value, for a repo not on Infisical yet.
         required: false
     outputs:
       image:
@@ -59,6 +91,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
     outputs:
       image: ${{ steps.name.outputs.image }}
       digest: ${{ steps.build.outputs.digest }}
@@ -71,6 +104,19 @@ jobs:
           REPO: ${{ github.repository }}
           SERVICE: ${{ inputs.service }}
         run: echo "image=ghcr.io/${REPO,,}/${SERVICE,,}" >> "$GITHUB_OUTPUT"
+
+      # Every secret of the folder becomes an env var of the job; the build sees only those
+      # `secret-envs` names, as secrets, never as a layer or a build argument.
+      - name: Build secrets from Infisical
+        if: ${{ inputs.infisical-identity-id != '' }}
+        uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
+        with:
+          method: oidc
+          identity-id: ${{ inputs.infisical-identity-id }}
+          domain: ${{ inputs.infisical-url }}
+          project-id: ${{ inputs.infisical-project-id }}
+          env-slug: ci
+          secret-path: ${{ inputs.infisical-ci-path }}
 
       - uses: docker/setup-buildx-action@v4
 
@@ -90,6 +136,7 @@ jobs:
           platforms: ${{ inputs.platforms }}
           build-args: ${{ inputs.build-args }}
           secrets: ${{ secrets.build-secrets }}
+          secret-envs: ${{ inputs.secret-envs }}
           push: true
           tags: |
             ${{ steps.name.outputs.image }}:${{ github.sha }}

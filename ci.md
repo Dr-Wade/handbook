@@ -56,7 +56,15 @@ suite on the exact commit that deploys.
 ## Workflow files
 
 Each file does one thing. A repo's own files hold its own test commands; everything generic is a
-shared reusable workflow in this repository, pinned to the `workflows-v1` tag.
+shared reusable workflow in this repository, called at the `workflows-v1` tag.
+
+The tag follows `main`: [`workflows-tag.yml`](.github/workflows/workflows-tag.yml) moves it each
+time a change to the workflows is merged, so a compatible change (a new optional input, a fix)
+reaches every repo with no pin to move. A change a caller has to follow (a new required input, a
+removed one, a permission the caller must now grant) is the next major: the same PR sets `MAJOR`
+in that file to `v2`, `workflows-v1` stays where it was, and each repo moves when it adopts the
+change. A repo that pins a commit instead, from before the tag existed, moves to the tag when its
+workflows are next touched.
 
 | File | Trigger | Does | Never |
 |---|---|---|---|
@@ -79,24 +87,33 @@ concurrency:
   cancel-in-progress: false
 permissions:
   contents: read
-  packages: write
 jobs:
   suite:
     uses: ./.github/workflows/suite.yml
   image:
     needs: suite
+    permissions: { contents: read, packages: write, id-token: write }
     uses: Dr-Wade/handbook/.github/workflows/publish-image.yml@workflows-v1
     with: { service: app, tag: latest }
   deploy:
     needs: image
     if: vars.DOKPLOY_URL != ''
+    permissions: { contents: read, id-token: write }
     uses: Dr-Wade/handbook/.github/workflows/deploy-dokploy.yml@workflows-v1
     with:
       dokploy-url: ${{ vars.DOKPLOY_URL }}
       application-id: ${{ vars.DOKPLOY_APP_ID }}
-    secrets:
-      dokploy-token: ${{ secrets.DOKPLOY_TOKEN }}
+      infisical-url: ${{ vars.INFISICAL_URL }}
+      infisical-project-id: ${{ vars.INFISICAL_PROJECT_ID }}
+      infisical-identity-id: ${{ vars.INFISICAL_IDENTITY_ID }}
 ```
+
+Both shared jobs log in to Infisical with the job's OIDC token (`id-token: write`, deploy.md
+§ Configuration): the deploy for `DOKPLOY_TOKEN`, the image build for a secret it needs, such as a
+read-only token for a private dependency (`infisical-ci-path` and `secret-envs`; the header of
+[`publish-image.yml`](.github/workflows/publish-image.yml) has an example). A called workflow can
+ask for no more than its caller grants, so the caller grants `id-token: write` to both even when
+the build needs no secret.
 
 A repo with no tests yet still has a `suite.yml`: its typecheck and build, so that a broken build
 stops at the suite and not half way through a deploy.
