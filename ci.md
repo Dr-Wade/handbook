@@ -10,7 +10,7 @@ GitLab): a mandatory full run on every PR is the exception, not the norm.
 |---|---|---|
 | Every push to a PR | **The PR check**: lint, typecheck and tests of what the PR touches, no coverage | under 2 minutes, one job |
 | A PR labelled `full-ci` | The full suite on that PR, on demand | as long as it takes |
-| Every push to `develop` / `main` | **The full suite**: every test with coverage thresholds, E2E, image builds | as long as it takes |
+| Every push to `develop` / `main` | **The full suite**: every test with coverage thresholds, E2E; the images build beside it. A `main` that promotes `develop`'s tested images skips it ([`deploy.md`](deploy.md#build-once)) | as long as it takes |
 | Deploy | Only after the full suite passed on that commit (`needs:`) | — |
 
 **A red `develop` or `main` stops the line.** The deploy is already blocked by `needs:`; the next
@@ -60,26 +60,24 @@ suite on the exact commit that deploys.
 
 ## Workflow files
 
-Each file does one thing. A repo's own files hold its own test commands; everything generic is a
-shared reusable workflow in this repository, called at the `workflows-v1` tag.
-
-The tag follows `main`: [`workflows-tag.yml`](.github/workflows/workflows-tag.yml) moves it each
-time a change to the workflows is merged, so a compatible change (a new optional input, a fix)
-reaches every repo with no pin to move. A change a caller has to follow (a new required input, a
-removed one, a permission the caller must now grant) is the next major: the same PR sets `MAJOR`
-in that file to `v2`, `workflows-v1` stays where it was, and each repo moves when it adopts the
-change. A repo that pins a commit instead, from before the tag existed, moves to the tag when its
-workflows are next touched.
+Each file does one thing, and each repo holds all of its own, shaped like
+[the starter's](https://github.com/Dr-Wade/starter/tree/main/.github/workflows): a new project
+starts with them, an existing one copies the part it lacks. Nothing in a pipeline is called by
+reference from another repo, so what it does is in the repo, reviewed in the repo's PRs and run
+first by the repo's own runs. Logic worth sharing goes into an action with versions that each
+repo pins, as [`Dr-Wade/dokploy-deploy-action`](https://github.com/Dr-Wade/dokploy-deploy-action)
+is; a repo moves to a new version in a PR of its own. A change to the conventions reaches the
+repos as one PR each, made from the starter's diff.
 
 | File | Trigger | Does | Never |
 |---|---|---|---|
 | `pr-check.yml` | `pull_request` | The PR check, below | builds images, deploys, measures coverage |
 | `suite.yml` | `workflow_call`, and the `full-ci` label | The full suite, below | pushes images, deploys |
-| `release.yml` | push to `develop` / `main` | Calls the others in order: `suite.yml`, then [`publish-image.yml`](.github/workflows/publish-image.yml) per changed service, then [`deploy-dokploy.yml`](.github/workflows/deploy-dokploy.yml), or [`promote-image.yml`](.github/workflows/promote-image.yml) and a deploy for production | holds test or build steps of its own |
+| `release.yml` | push to `develop` / `main` | Calls `suite.yml` and, beside it, builds an image per changed service, pushed as `ci-<sha>`; once both passed, a deploy job per service gives the image its tags and redeploys it | runs tests itself, deploys an image whose suite did not pass |
 
 `release.yml` is the only file a push triggers. A repo whose full suite is still called
-`build.yml` renames it to `suite.yml` when its workflows are next touched: "build" reads as the
-image build.
+`build.yml` (or whose release is `deploy.yml`) renames them when its workflows are next touched:
+"build" reads as the image build.
 
 ```yaml
 # release.yml, one image
@@ -95,30 +93,75 @@ permissions:
 jobs:
   suite:
     uses: ./.github/workflows/suite.yml
+
+  # Beside the suite, not after it: pushed as ci-<sha>, which nothing deploys.
   image:
-    needs: suite
-    permissions: { contents: read, packages: write, id-token: write }
-    uses: Dr-Wade/handbook/.github/workflows/publish-image.yml@workflows-v1
-    with: { service: app, tag: latest }
-  deploy:
-    needs: image
     if: vars.DOKPLOY_URL != ''
-    permissions: { contents: read, id-token: write }
-    uses: Dr-Wade/handbook/.github/workflows/deploy-dokploy.yml@workflows-v1
-    with:
-      dokploy-url: ${{ vars.DOKPLOY_URL }}
-      application-id: ${{ vars.DOKPLOY_APP_ID }}
-      infisical-url: ${{ vars.INFISICAL_URL }}
-      infisical-project-id: ${{ vars.INFISICAL_PROJECT_ID }}
-      infisical-identity-id: ${{ vars.INFISICAL_IDENTITY_ID }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The VM is thrown away after the job: removing the builder only costs time.
+      - uses: docker/setup-buildx-action@v4
+        with:
+          cleanup: false
+      # Registry names are lower case; an owner may not be.
+      - run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/app" >> "$GITHUB_ENV"
+      - uses: docker/build-push-action@v7
+        with:
+          push: true
+          build-args: APP_VERSION=${{ github.sha }}
+          tags: ${{ env.IMAGE }}:ci-${{ github.sha }}
+          cache-from: type=gha,scope=app
+          cache-to: type=gha,mode=min,scope=app
+
+  # Once the suite passed on this commit: the tags a deploy reads, then the redeploy.
+  deploy:
+    needs: [ suite, image ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write   # the Infisical login
+    steps:
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Promote the image
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/app"
+          docker buildx imagetools create --tag "$image:$GITHUB_SHA" --tag "$image:latest" "$image:ci-$GITHUB_SHA"
+      - uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
+        with:
+          method: oidc
+          identity-id: ${{ vars.INFISICAL_IDENTITY_ID }}
+          domain: ${{ vars.INFISICAL_URL }}
+          project-id: ${{ vars.INFISICAL_PROJECT_ID }}
+          env-slug: ci
+          secret-path: /
+      - uses: Dr-Wade/dokploy-deploy-action@50962bea0f6b1ebee12d2bc5ef71cd23e2c0d54b # v1.4.0
+        with:
+          dokploy_url: ${{ vars.DOKPLOY_URL }}
+          api_key: ${{ env.DOKPLOY_TOKEN }}
+          application_id: ${{ vars.DOKPLOY_APP_ID }}
+          wait_for_deployment: "true"
 ```
 
-Both shared jobs log in to Infisical with the job's OIDC token (`id-token: write`, deploy.md
-§ Configuration): the deploy for `DOKPLOY_TOKEN`, the image build for a secret it needs, such as a
-read-only token for a private dependency (`infisical-ci-path` and `secret-envs`; the header of
-[`publish-image.yml`](.github/workflows/publish-image.yml) has an example). A called workflow can
-ask for no more than its caller grants, so the caller grants `id-token: write` to both even when
-the build needs no secret.
+A job that reads a secret logs in to Infisical with its own OIDC token (`id-token: write`,
+deploy.md § Configuration): the deploy for `DOKPLOY_TOKEN` and, with the deploy action's
+Infisical inputs, the app's env; an image build that needs one (a read-only token for a private
+dependency) reads it the same way before the build and passes it to `build-push-action` as a
+BuildKit secret (`secret-envs: <id>=<NAME>`), never as a build argument. The deploy job reads it
+after the promote, so nothing the build ran saw it.
 
 A repo with no tests yet still has a `suite.yml`: its typecheck and build, so that a broken build
 stops at the suite and not half way through a deploy.
@@ -264,7 +307,7 @@ jobs:
     if: >-
       (github.event.action == 'labeled' && github.event.label.name == 'full-ci') ||
       (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'full-ci'))
-    uses: ./.github/workflows/build.yml
+    uses: ./.github/workflows/suite.yml
 ```
 
 A project may also escalate by path (database migrations run the full suite without a label),
@@ -274,9 +317,18 @@ as long as ordinary PRs stay under 2 minutes.
 
 - Every test, with **coverage thresholds**. A threshold fails the push, not the PR.
 - E2E (Playwright) against the built app.
-- The images the deploy will ship, built once (see [`deploy.md`](deploy.md)).
-- It is a reusable workflow (`build.yml` with `on: workflow_call`) that the deploy workflow
-  calls, so the gate and the deploy can't drift apart.
+- The images the deploy will ship are built beside it, not after it (see
+  [`deploy.md`](deploy.md#the-pipeline)): merge to deployed takes the longer of the two, not
+  their sum.
+- **As many jobs as its slow parts.** The full suite sits between a merge and the deploy, so its
+  wall time is what counts, not its minutes. A part that takes more than about two minutes and
+  needs nothing the other parts build (E2E, browser component tests, an emulator suite, the tests
+  of an app nothing else imports) is a job of its own; each job pays 30–45 s of checkout and
+  install again, so shorter parts stay together. Tests whose coverage is measured together stay
+  in one job: merging coverage across jobs costs more than it saves. The PR check stays one job,
+  since its budget is minutes.
+- It is a reusable workflow of the repo (`suite.yml` with `on: workflow_call`) that
+  `release.yml` calls, so the gate and the deploy can't drift apart.
 - **Merges in a row share a run.** One concurrency group per branch, without
   `cancel-in-progress`: a running suite is never stopped, at most one run waits behind it, and a
   newer push replaces the waiting one. Four merges in a row cost two suites, not four. The
@@ -289,6 +341,80 @@ as long as ordinary PRs stay under 2 minutes.
   ```
 - **A cancelled run is no verdict.** Anything that reads CI results (a deploy gate, a red-branch
   watcher) treats a commit whose run was cancelled as untested, never as green.
+
+## Setting up a job
+
+Every job pays its setup before it runs anything: pnpm, Node, the install, a browser, a database.
+Measured across the projects' runs, these are where the seconds go and what removes them.
+
+- **pnpm from its release, at the pinned version.** `pnpm/action-setup` installs the latest
+  pnpm with npm, then switches to the version `packageManager` names: 4–11 s. The release's
+  single-file build of that version takes under a second:
+
+  ```yaml
+      - name: pnpm
+        run: |
+          version=$(jq -r '.packageManager | sub("^pnpm@"; "") | sub("\\+.*"; "")' package.json)
+          mkdir -p "$RUNNER_TEMP/pnpm"
+          curl -fsSL "https://github.com/pnpm/pnpm/releases/download/v$version/pnpm-linux-x64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP/pnpm"
+          echo "$RUNNER_TEMP/pnpm" >> "$GITHUB_PATH"
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+  ```
+- **A lockfile is checked against pnpm's supply-chain policy once.** With `minimumReleaseAge`
+  set, every install looks up every entry of the lockfile on the registry: 3–13 s, most of a
+  warm install. `pnpm install --frozen-lockfile --trust-lockfile` skips it for a lockfile that
+  already passed:
+  - the PR check trusts it when the PR changes none of `pnpm-lock.yaml`, `pnpm-workspace.yaml`
+    and `.npmrc` (it passed on the base), and checks it otherwise;
+  - the full suite checks it in one job and trusts it in its other jobs and in the image builds:
+    that job fails the run, and nothing deploys, if the lockfile breaks the policy.
+- **Playwright's headless shell, cached, without `--with-deps`.** `ubuntu-latest` already has
+  Chromium's libraries; the apt step alone is 12–21 s, the browser download 14–26 s. Cache
+  `~/.cache/ms-playwright` on Playwright's version and install the headless shell only: about
+  4 s.
+
+  ```yaml
+      - name: Playwright version
+        id: playwright
+        run: echo "version=$(pnpm exec playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v5
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-shell
+      - run: pnpm exec playwright install --only-shell chromium
+  ```
+
+  The tests run headless on Playwright's default Chromium (no `channel: 'chromium'`, which needs
+  the full browser). Should a runner image drop a library, the job runs in
+  `mcr.microsoft.com/playwright:v<version>-noble` instead.
+- **Postgres and Redis start in the background.** Job-level `services:` start one after the
+  other before the checkout and wait out their health checks: 15–28 s before the first step.
+  Start the containers after the install, without waiting, and wait for them just before the
+  first step that needs them:
+
+  ```yaml
+      # Pulled and started while the job builds; awaited before the tests.
+      - name: Start Postgres and Redis
+        run: |
+          nohup docker compose up -d > "$RUNNER_TEMP/compose.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/compose.pid"
+      # … lint, build, typecheck …
+      - name: Postgres and Redis ready
+        run: |
+          while kill -0 "$(cat "$RUNNER_TEMP/compose.pid")" 2>/dev/null; do sleep 1; done
+          cat "$RUNNER_TEMP/compose.log"
+          docker compose up -d --wait
+  ```
+
+  After the install rather than at the checkout: on two vCPUs a container pull slows the
+  restore of the pnpm store it runs beside.
+- **Image builds keep their builder.** `docker/setup-buildx-action` removes its builder in a
+  post step (16 s median, up to a minute) on a VM that is thrown away anyway: set
+  `cleanup: false`. The layer cache is `mode=min` ([`deploy.md`](deploy.md#the-pipeline)).
 
 ## E2E
 
@@ -303,6 +429,8 @@ Playwright is the most expensive suite per test, so it holds only what needs a r
 - **Against the built app** (`vite build` + `vite preview`), never the dev server. The dev server
   serves hundreds of unbundled modules and each test's fresh browser context reloads them all:
   the same tests ran 2.5× slower per test on it.
+- **The browser installs in seconds**: the headless shell, cached (see
+  [Setting up a job](#setting-up-a-job)).
 - **Workers set explicitly.** Playwright defaults to half the cores, which is 1 worker on a
   private repo's 2-vCPU runner: the suite then runs serially. Tests are isolated per browser
   context so they can run in parallel; when a shared fake backend prevents it, start one per

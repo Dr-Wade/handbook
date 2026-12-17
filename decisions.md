@@ -215,3 +215,43 @@ after the fact; a decision that is reversed gets a new entry.
   skip for Atlas-verified heads named a repository variable that only one of the 21 repositories
   using it had set, so it never fired; an organisation variable reaches every repository of the
   org, private ones included on the Free plan, and a new repository needs nothing.
+
+- **2026-12-17 — Images build beside the full suite; the suite gets as many jobs as its slow
+  parts; setup is measured, not assumed.** A review of the projects' runs found that the longest
+  wait between a merge and the deploy was scheduling, not slow tests: every image job started
+  when the whole suite had ended, so build time was added to test time (85–380 s per project), and
+  every full suite ran its lint, tests, browser tests and E2E one after another in one job
+  (50–350 s more than its longest part). Images are now built beside the suite and pushed as
+  `ci-<sha>`, a tag nothing deploys; once the suite passed, the deploy job gives them the commit
+  and environment tags before it redeploys, so the deploy gate is unchanged and `<sha>` still only names an image that
+  passed. A part of the full suite that takes more than about two minutes and needs nothing the
+  others build is its own job; the PR check stays one job. Setup steps were timed in the same
+  runs, and each rule in ci.md § Setting up a job replaces a step that cost 3–48 s per job: pnpm
+  from its release instead of `pnpm/action-setup`, the lockfile checked against
+  `minimumReleaseAge` once per run, Playwright's cached headless shell without apt, databases
+  started in the background, image builds that keep their builder. The GHA layer cache exports
+  `mode=min`: `max` took 43–153 s per build and paid back in a third of them. Health checks get a
+  2 s start interval, since the first check came up to `--interval` after the app was ready.
+
+- **2026-12-17 — A `main` that promotes `develop`'s tested images skips the suite.** A release
+  whose tree is the tree a `develop` commit had already passed the suite there, and the images it
+  deploys are the ones that did; running the suite again on `main` delayed production by 10
+  minutes to tell nothing new, apart from tests that depend on the date or are flaky, which are
+  bugs to fix. A `main` commit with a tree of its own (a hotfix) still runs the suite and builds.
+
+- **2026-12-17 — The shared reusable workflows are retired; each repo holds its pipeline, shaped
+  like the starter's.** They were made on 2026-11-18 so every repo would build and deploy the same
+  way and a fix would land once. A month later three repos of about twenty-five called them, one
+  pinned to a commit from before the tag existed, and the starter carried jobs of its own, so
+  every project made from it did too. The rollout of the same day showed that sharing would not
+  have saved much: what changed in each repo was its job graph, the split of its suite, its
+  Dockerfile and the setup steps inside its jobs, none of which a reusable workflow can hold, while
+  what it does hold came to a dozen lines around `build-push-action`. Its constraints made the
+  pipelines that used it worse: every call is a job of its own (a re-tag became an extra job
+  before the deploy), a caller grants permissions even to jobs that are skipped, and steps can't
+  be shared. And a moving tag changes every repo's production release at once, run for the first
+  time in a release after the merge. A repo's pipeline is now all in the repo, reviewed in its PRs
+  and run first by its own runs; a convention change reaches the repos as one PR each, made from
+  the starter's diff. Logic worth sharing is an action with versions that each repo pins, as
+  `dokploy-deploy-action` already is. The `workflows-v1` tag no longer moves and stays for the
+  repos still calling it until they move.
