@@ -36,9 +36,9 @@ suite on the exact commit that deploys.
   login, visible to the repo: once per org as an organisation variable shared with all
   repositories (private ones included, on the Free plan too), or on the repository itself when a
   personal account owns it. A repo made from a template does not inherit it. Unset, the skip never
-  fires and every Atlas head runs the PR check on GitHub; `gh api
-  repos/<owner>/<repo>/actions/organization-variables` shows whether a repo sees it. A repo with
-  no PR check still gets one when it has something to check (a build, a typecheck, tests):
+  fires and every Atlas head runs the PR check on GitHub;
+  `gh api repos/<owner>/<repo>/actions/organization-variables` shows whether a repo sees it.
+  A repo with no PR check still gets one when it has something to check (a build, a typecheck, tests):
   `verify` is then the only check its changes get before merge. A repo with nothing to check
   (dashboards and compose files, specs) gets none, and neither does one whose checks need a tool
   the runner lacks: a missing command fails the run instead of sending it back for a fix.
