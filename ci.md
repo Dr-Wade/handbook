@@ -204,15 +204,23 @@ from disk, a package consumed through its build) need their own flag that runs t
 
 **Set Vitest's workers under CI.** Vitest defaults to the cores minus one, which is one worker
 on a private repo's 2-vCPU runner: the files then run one after another. Every Vitest config
-sets them, at the root of a config with `projects` (the option is global):
+sets them, at the root and again on each project that `extends` a file: such a project does not
+take the root's value, so it stays on one worker on the runner, and on a machine with more cores
+Vitest refuses to start ("Projects … have different 'maxWorkers'").
 
 ```ts
 import { availableParallelism } from "node:os";
 
+// Vitest's default, cores − 1, is a single worker on the 2-vCPU runner.
+const maxWorkers = process.env.CI ? availableParallelism() : undefined;
+
 export default defineConfig({
   test: {
-    // Vitest's default, cores − 1, is a single worker on the 2-vCPU runner.
-    maxWorkers: process.env.CI ? availableParallelism() : undefined,
+    maxWorkers,
+    projects: [
+      { test: { name: "node" } },
+      { extends: "./services/client/vite.config.ts", test: { name: "client", maxWorkers } },
+    ],
   },
 });
 ```
