@@ -202,11 +202,16 @@ Vitest reruns everything when a file in `forceRerunTriggers` changed (by default
 `package.json` and Vitest/Vite config). Files the import graph can't see (a rules file read
 from disk, a package consumed through its build) need their own flag that runs the whole suite.
 
-**Set Vitest's workers under CI.** Vitest defaults to the cores minus one, which is one worker
-on a private repo's 2-vCPU runner: the files then run one after another. Every Vitest config
-sets them, at the root and again on each project that `extends` a file: such a project does not
-take the root's value, so it stays on one worker on the runner, and on a machine with more cores
-Vitest refuses to start ("Projects … have different 'maxWorkers'").
+**Vitest's workers on the runner: measured, not assumed.** Vitest defaults to the cores minus
+one, which is one worker on a private repo's 2-vCPU runner. A second worker buys far less there
+than on a laptop: the two vCPUs are likely hyperthreads of one core, and a database or an
+emulator in the same job competes for them. Measured on CI across eleven repos (December 2026,
+one run each against the median of the previous ones): about a third off for a Nest suite
+waiting on Postgres, 10–30% off for three others, no change for most, and 15% slower for a
+suite sharing the runner with the Firebase emulator. Set `maxWorkers` where a CI run shows the
+gain, then at the root and again on each project that `extends` a file: such a project does not
+take the root's value, so it stays on one worker, and on a machine with more cores Vitest refuses
+to start when the values differ ("Projects … have different 'maxWorkers'").
 
 ```ts
 import { availableParallelism } from "node:os";
@@ -225,9 +230,10 @@ export default defineConfig({
 });
 ```
 
-Measured on 2 cores, it takes 35–45% off a test step (40 s → 21 s for a node suite, 88 s → 50 s
-for one against an emulator). A project that can't run its files side by side (one database, one
-queue) says so itself with `fileParallelism: false`.
+A worker-count change is measured on the runner, never on a laptop pinned to two cores: in
+that same audit two pinned laptop cores showed 35–45% off for suites that gained nothing on CI.
+A project that can't run its files side by side (one database, one queue) says so itself with
+`fileParallelism: false`.
 
 `vitest run --no-isolate` roughly halves the time of a suite whose tests don't leak global
 state. Try it per package; keep it only where the suite passes the same both ways and nothing a
