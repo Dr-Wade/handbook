@@ -29,14 +29,19 @@ suite on the exact commit that deploys.
 | A person's PR, a person's push to an Atlas PR, Atlas's fix for a red GitHub check | the PR check | under 2 minutes |
 | Every merge to `develop` / `main` | the full suite | as long as it takes |
 
-- **Every repo Atlas works in has an `atlas.json`** whose `verify` lists at least what the PR check
-  runs: lint, typecheck and the unit tests, plus the [UI gates](#ui-gates) for an app with a web
-  UI. On the runner the whole unit suite is free, so list it rather than the affected subset. Set `"verifySkipsPrCheck": true` and the repository
-  variable `ATLAS_BOT_LOGIN` to the bot's login. A repo with no PR check still gets one when it
-  has something to check (a build, a typecheck, tests): `verify` is then the only check its
-  changes get before merge. A repo with nothing to check (dashboards and compose files, specs)
-  gets none, and neither does one whose checks need a tool the runner lacks: a missing command
-  fails the run instead of sending it back for a fix.
+- **Every repo Atlas works in has an `atlas.json`** whose `verify` lists at least what the PR
+  check runs: lint, typecheck and the unit tests, plus the [UI gates](#ui-gates) for an app with a
+  web UI. On the runner the whole unit suite is free, so list it rather than the affected subset.
+  Set `"verifySkipsPrCheck": true`, and make the variable `ATLAS_BOT_LOGIN`, holding the bot's
+  login, visible to the repo: once per org as an organisation variable shared with all
+  repositories (private ones included, on the Free plan too), or on the repository itself when a
+  personal account owns it. A repo made from a template does not inherit it. Unset, the skip never
+  fires and every Atlas head runs the PR check on GitHub;
+  `gh api repos/<owner>/<repo>/actions/organization-variables` shows whether a repo sees it.
+  A repo with no PR check still gets one when it has something to check (a build, a typecheck, tests):
+  `verify` is then the only check its changes get before merge. A repo with nothing to check
+  (dashboards and compose files, specs) gets none, and neither does one whose checks need a tool
+  the runner lacks: a missing command fails the run instead of sending it back for a fix.
 - **The PR check opts in with a job-level `if:`**, which bills nothing when it skips:
   ```yaml
   jobs:
@@ -197,8 +202,51 @@ Vitest reruns everything when a file in `forceRerunTriggers` changed (by default
 `package.json` and Vitest/Vite config). Files the import graph can't see (a rules file read
 from disk, a package consumed through its build) need their own flag that runs the whole suite.
 
+**Vitest's workers on the runner: measured, not assumed.** Vitest defaults to the cores minus
+one, which is one worker on a private repo's 2-vCPU runner. A second worker buys far less there
+than on a laptop: the two vCPUs are likely hyperthreads of one core, and a database or an
+emulator in the same job competes for them. Measured on CI across eleven repos (December 2026,
+one run each against the median of the previous ones): about a third off for a Nest suite
+waiting on Postgres, 10–30% off for three others, no change for most, and 15% slower for a
+suite sharing the runner with the Firebase emulator. Set `maxWorkers` where a CI run shows the
+gain, then at the root and again on each project that `extends` a file: such a project does not
+take the root's value, so it stays on one worker, and on a machine with more cores Vitest refuses
+to start when the values differ ("Projects … have different 'maxWorkers'").
+
+```ts
+import { availableParallelism } from "node:os";
+
+// Vitest's default, cores − 1, is a single worker on the 2-vCPU runner.
+const maxWorkers = process.env.CI ? availableParallelism() : undefined;
+
+export default defineConfig({
+  test: {
+    maxWorkers,
+    projects: [
+      { test: { name: "node" } },
+      { extends: "./services/client/vite.config.ts", test: { name: "client", maxWorkers } },
+    ],
+  },
+});
+```
+
+A worker-count change is measured on the runner, never on a laptop pinned to two cores: in
+that same audit two pinned laptop cores showed 35–45% off for suites that gained nothing on CI.
+A project that can't run its files side by side (one database, one queue) says so itself with
+`fileParallelism: false`.
+
 `vitest run --no-isolate` roughly halves the time of a suite whose tests don't leak global
-state. Try it per package; keep it only where the suite passes the same both ways.
+state. Try it per package; keep it only where the suite passes the same both ways and nothing a
+test creates outlives it. In a shared worker, whatever a test leaves reachable stays until the
+run ends: a mounted app, a Pinia, a query client, a server, a `vi.fn` whose implementation
+closes over one of them (`@vitest/spy` keeps every mock it ever made, `restoreAllMocks`
+included). It adds up file after file, and once a worker nears V8's heap ceiling (about a
+quarter of the machine's memory: 2 GB on the runner, 4 GB on a 16 GB laptop) the suite spends
+its time collecting garbage, so the leak shows on CI first. Release them after each test:
+unmount, dispose the Pinia and unset the active one, give a test query client `gcTime: Infinity`
+(its 5-minute timer holds the client), close servers, let a fetch stub drop its handler when its
+test ends. The check is a run under the runner's ceiling, which must pass:
+`NODE_OPTIONS=--max-old-space-size=1024 CI=1 pnpm test`.
 
 ## The `full-ci` label
 
