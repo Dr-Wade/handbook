@@ -147,8 +147,9 @@ booting, and requests fail for as long as the boot takes, migrations included: 1
   (`HEALTHCHECK --interval=30s --start-period=60s --start-interval=2s`): during the start period
   Docker checks every start interval, so the new container takes traffic about 2 s after it is
   ready rather than up to a whole `--interval` later (a deploy waited 56 s for its first check at
-  `--interval=30s`). The start interval needs Docker Engine 25 or later on the server; an older
-  engine ignores it.
+  `--interval=30s`). The start interval needs Docker Engine 25 or later on the server (an older
+  engine ignores it) and Dockerfile syntax 1.6 or later where the file pins one: a
+  `# syntax=docker/dockerfile:1.4` line refuses it as an unknown flag.
 - **HTTP services keep start-first.** Dokploy's default already is; setting it explicitly
   (*Advanced → Swarm Settings → Update Config*,
   `{"Parallelism": 1, "Order": "start-first", "FailureAction": "rollback", "Monitor": 30000000000}`)
