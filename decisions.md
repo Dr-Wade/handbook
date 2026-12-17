@@ -203,6 +203,18 @@ after the fact; a decision that is reversed gets a new entry.
   `id-token: write` a permission every caller grants; it went in with the tag's first move, and
   the repos already calling the tag were written to grant it.
 
+- **2026-12-17 — Vitest's worker count is measured on the runner; shared workers release what
+  each test made; `ATLAS_BOT_LOGIN` is an organisation variable.** An audit of the PR checks
+  found three things. Vitest's default worker count, the cores minus one, is one worker on a
+  private repo's 2-vCPU runner. Two workers took 35–45% off on two pinned laptop cores, but on
+  the runner itself the gain ranged from a third off to 15% slower, and was nothing for most
+  suites, so the count is set where a CI run shows the gain, not everywhere. A component suite
+  sharing its workers (`--no-isolate`) kept every test's app alive, and its CI time grew three
+  times faster than its tests once the workers reached the runner's 2 GB heap ceiling, while a
+  laptop's 4 GB ceiling hid it; releasing what each test makes halved the suite on CI. And the
+  skip for Atlas-verified heads named a repository variable that only one of the 21 repositories
+  using it had set, so it never fired; an organisation variable reaches every repository of the
+  org, private ones included on the Free plan, and a new repository needs nothing.
 
 - **2026-12-17 — Images build beside the full suite; the suite gets as many jobs as its slow
   parts; setup is measured, not assumed.** A review of the projects' runs found that the longest
