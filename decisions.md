@@ -203,3 +203,26 @@ after the fact; a decision that is reversed gets a new entry.
   `id-token: write` a permission every caller grants; it went in with the tag's first move, and
   the repos already calling the tag were written to grant it.
 
+
+- **2026-12-17 — Images build beside the full suite; the suite gets as many jobs as its slow
+  parts; setup is measured, not assumed.** A review of the projects' runs found that the longest
+  wait between a merge and the deploy was scheduling, not slow tests: every image job started
+  when the whole suite had ended, so build time was added to test time (85–380 s per project), and
+  every full suite ran its lint, tests, browser tests and E2E one after another in one job
+  (50–350 s more than its longest part). Images are now built beside the suite and pushed as
+  `ci-<sha>`, a tag nothing deploys; a promote job gives them the commit and environment tags once
+  the suite passed, so the deploy gate is unchanged and `<sha>` still only names an image that
+  passed. A part of the full suite that takes more than about two minutes and needs nothing the
+  others build is its own job; the PR check stays one job. Setup steps were timed in the same
+  runs, and each rule in ci.md § Setting up a job replaces a step that cost 3–48 s per job: pnpm
+  from its release instead of `pnpm/action-setup`, the lockfile checked against
+  `minimumReleaseAge` once per run, Playwright's cached headless shell without apt, databases
+  started in the background, image builds that keep their builder. The GHA layer cache exports
+  `mode=min`: `max` took 43–153 s per build and paid back in a third of them. Health checks get a
+  2 s start interval, since the first check came up to `--interval` after the app was ready.
+
+- **2026-12-17 — A `main` that promotes `develop`'s tested images skips the suite.** A release
+  whose tree is the tree a `develop` commit had already passed the suite there, and the images it
+  deploys are the ones that did; running the suite again on `main` delayed production by 10
+  minutes to tell nothing new, apart from tests that depend on the date or are flaky, which are
+  bugs to fix. A `main` commit with a tree of its own (a hotfix) still runs the suite and builds.

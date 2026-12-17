@@ -9,6 +9,7 @@ the full suite, and nothing else.
 |---|---|---|
 | `develop` | staging | `dev`, `dev-<sha>` |
 | `main` / `master` | production | `latest`, `<sha>` |
+| any, before the suite passed | none | `ci-<sha>` |
 
 A project with a single environment deploys from `main` only. Releasing to production is a PR
 from `develop` into `main` / `master`.
@@ -16,24 +17,43 @@ from `develop` into `main` / `master`.
 ## The pipeline
 
 ```
-push ─▶ build.yml (full suite) ─▶ detect changed services ─▶ publish-service.yml per service
-                                                              build image ─▶ push to GHCR ─▶ Dokploy redeploy, wait
+push ─┬─▶ suite.yml (full suite) ─────────────────────────────────────┐
+      └─▶ changed services ─▶ publish-image.yml per service ──────────┴─▶ promote-image.yml ─▶ Dokploy redeploy, wait
+                              build, push as ci-<sha>                      ci-<sha> → <sha>, dev / latest
 ```
 
-- **The deploy `needs:` the full suite.** No path, manual trigger included, deploys a commit whose
+- **The deploy `needs:` the full suite.** No path, manual trigger included, deploys code whose
   full suite did not pass. A `workflow_dispatch` input that skips tests or E2E is not allowed.
+- **Images build beside the suite, not after it.** The image job does not wait for the suite:
+  it pushes the image as `ci-<sha>`, a tag nothing deploys from, and the promote job, which
+  `needs:` both the suite and the image, gives it the commit and environment tags once the suite
+  passed. Merge to deployed takes the longer of the two instead of their sum (85–380 s less per
+  project). A red suite leaves a `ci-<sha>` image that nothing points at; `<sha>`, `dev-<sha>` and
+  the environment tags only ever name an image whose suite passed. An image that needs
+  something the suite produces (a bundle it uploads) is built as soon as the job producing it
+  ends, still beside the rest of the suite.
 - **Only the services that changed are published** (`dorny/paths-filter` or the same "what
   changed" step as the PR check). A change to a shared package publishes every service that
   imports it.
 - **Images go to GHCR** as `ghcr.io/<owner>/<repo>/<service>`, tagged with the environment and
-  the commit, built with Buildx and the GHA layer cache (`cache-from: type=gha,scope=<service>`).
+  the commit, built with Buildx and the GHA layer cache (`cache-from: type=gha,scope=<service>`,
+  `cache-to: type=gha,mode=min,scope=<service>`). `mode=min` caches the final image's layers;
+  `mode=max` also exports every intermediate stage, which took 43–153 s on every build and paid
+  back in a third of them. Keep `max` only for an image whose intermediate install is reused on
+  most builds, measured.
+- **What changes on every commit comes last in the Dockerfile.** A build argument's value is
+  part of the cache key of every `RUN` after its declaration, so the app version (the commit)
+  is declared in the final stage, after the dependency layers; declared at the top, it re-ran a
+  67–106 s dependency install on every commit. The dependencies are installed in a layer of
+  their own from the manifests and the lockfile alone, so they are reused until those change.
 - **Dokploy pulls the image**; it never builds from source on the server. A build there competes
   with the running apps for CPU and disk, and nothing tested what it built. Each service is one
   Dokploy application: source *Docker*, image `ghcr.io/<owner>/<repo>/<service>:<environment
   tag>`, registry credentials of a service identity (never a person's login), and *Autodeploy*
   off: the pipeline triggers the redeploy, Dokploy does not watch the branch.
 - **The shared workflows do the generic steps** ([`ci.md`](ci.md#workflow-files)):
-  `publish-image.yml` builds and pushes one image, `promote-image.yml` re-tags a tested one, and
+  `publish-image.yml` builds and pushes one image (as `ci-<sha>` when given no environment tag),
+  `promote-image.yml` re-tags a tested one, and
   `deploy-dokploy.yml` redeploys and waits on the 1-vCPU runner, since it only polls.
 - **The redeploy is triggered with
   [`Dr-Wade/dokploy-deploy-action`](https://github.com/Dr-Wade/dokploy-deploy-action) and
@@ -50,6 +70,14 @@ the tested image (`docker buildx imagetools create`, or Dokploy pointed at the c
 rebuilding it from `main`: a rebuild can pull a different base image or dependency and ships
 something nothing tested. Projects that still rebuild on `main` move to promotion when their
 deploy workflow is next touched.
+
+**A promotion does not run the suite again.** When `main` releases the exact tree a `develop`
+commit had (a fast-forward, a release PR merged as is), and that commit's images carry
+`dev-<sha>` (written only once its suite passed), `main` re-tags them and skips the suite: the
+code it deploys already passed it, and the images are the ones that did. The release decides
+this in a first job, from the tree and the registry; a `main` commit with a tree of its own (a
+hotfix) runs the suite and builds as usual. What the skip gives up is a second run of tests that
+depend on the date or are flaky, which ci.md asks to fix anyway.
 
 ## Configuration
 
@@ -115,7 +143,12 @@ booting, and requests fail for as long as the boot takes, migrations included: 1
   *healthy* before stopping the old container and sends it no traffic until then. It is in the
   image, not in Dokploy, so it is versioned with the code. Probe with something the image has:
   `node -e "fetch(…)"` in a Node image, `wget` in an Alpine-based nginx one, never `curl` by
-  default. Give it a start period that covers the migrations.
+  default. Give it a start period that covers the migrations, and a start interval of 2 s
+  (`HEALTHCHECK --interval=30s --start-period=60s --start-interval=2s`): during the start period
+  Docker checks every start interval, so the new container takes traffic about 2 s after it is
+  ready rather than up to a whole `--interval` later (a deploy waited 56 s for its first check at
+  `--interval=30s`). The start interval needs Docker Engine 25 or later on the server; an older
+  engine ignores it.
 - **HTTP services keep start-first.** Dokploy's default already is; setting it explicitly
   (*Advanced → Swarm Settings → Update Config*,
   `{"Parallelism": 1, "Order": "start-first", "FailureAction": "rollback", "Monitor": 30000000000}`)

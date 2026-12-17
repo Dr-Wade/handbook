@@ -1,16 +1,19 @@
 # Build one image and push it to GHCR. Nothing else: no tests, no deploy.
 #
-# Called from a repo's release workflow after its full suite passed:
+# Called from a repo's release workflow beside its full suite, with no
+# environment tag: the image is pushed as ci-<sha>, which nothing deploys, and
+# promote-image.yml gives it the commit and environment tags once the suite
+# passed (deploy.md § The pipeline):
 #
 #   image:
-#     needs: suite
 #     uses: Dr-Wade/handbook/.github/workflows/publish-image.yml@workflows-v1
-#     with: { service: api, tag: dev, target: api }
+#     with: { service: api, target: api }
 #
-# The caller grants `packages: write` and `id-token: write` (the Infisical login
-# below). The image is ghcr.io/<owner>/<repo>/<service>, lower-cased, tagged with
-# the commit sha and the environment tag (dev, latest, …). Production is promoted
-# from the sha tag with promote-image.yml, not rebuilt.
+# With `tag` (dev, latest, …) it pushes <sha> and that tag at once instead, for a
+# caller that builds after its suite. The caller grants `packages: write` and
+# `id-token: write` (the Infisical login below). The image is
+# ghcr.io/<owner>/<repo>/<service>, lower-cased. Production is promoted from a
+# tested tag with promote-image.yml, not rebuilt.
 #
 # A build that needs a secret (a read-only token for a private dependency) reads
 # it from Infisical's ci environment, as deploy-dokploy.yml reads DOKPLOY_TOKEN:
@@ -35,9 +38,9 @@ on:
         type: string
         required: true
       tag:
-        description: Environment tag pushed next to the sha tag (dev, staging, latest).
+        description: Environment tag pushed next to the sha tag (dev, staging, latest). Empty, the image is pushed as ci-<sha> only.
         type: string
-        required: true
+        default: ''
       context:
         type: string
         default: "."
@@ -56,6 +59,10 @@ on:
       platforms:
         type: string
         default: linux/amd64
+      cache-mode:
+        description: GHA layer cache export, min (the final image's layers) or max (every stage too).
+        type: string
+        default: min
       infisical-url:
         type: string
         default: ''
@@ -81,6 +88,9 @@ on:
     outputs:
       image:
         value: ${{ jobs.publish.outputs.image }}
+      tags:
+        description: The tags pushed, one per line.
+        value: ${{ jobs.publish.outputs.tags }}
       digest:
         value: ${{ jobs.publish.outputs.digest }}
 
@@ -94,16 +104,28 @@ jobs:
       id-token: write
     outputs:
       image: ${{ steps.name.outputs.image }}
+      tags: ${{ steps.name.outputs.tags }}
       digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@v7
 
-      - name: Image name
+      # Before the suite passed, ci-<sha> only: the tags a deploy reads are given by
+      # promote-image.yml once it has.
+      - name: Image name and tags
         id: name
         env:
           REPO: ${{ github.repository }}
           SERVICE: ${{ inputs.service }}
-        run: echo "image=ghcr.io/${REPO,,}/${SERVICE,,}" >> "$GITHUB_OUTPUT"
+          TAG: ${{ inputs.tag }}
+          SHA: ${{ github.sha }}
+        run: |
+          image="ghcr.io/${REPO,,}/${SERVICE,,}"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          {
+            echo "tags<<EOF"
+            if [ -z "$TAG" ]; then echo "$image:ci-$SHA"; else echo "$image:$SHA"; echo "$image:$TAG"; fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
 
       # Every secret of the folder becomes an env var of the job; the build sees only those
       # `secret-envs` names, as secrets, never as a layer or a build argument.
@@ -118,7 +140,10 @@ jobs:
           env-slug: ci
           secret-path: ${{ inputs.infisical-ci-path }}
 
+      # The VM is thrown away after the job: removing the builder only costs time.
       - uses: docker/setup-buildx-action@v4
+        with:
+          cleanup: false
 
       - uses: docker/login-action@v4
         with:
@@ -138,10 +163,8 @@ jobs:
           secrets: ${{ secrets.build-secrets }}
           secret-envs: ${{ inputs.secret-envs }}
           push: true
-          tags: |
-            ${{ steps.name.outputs.image }}:${{ github.sha }}
-            ${{ steps.name.outputs.image }}:${{ inputs.tag }}
+          tags: ${{ steps.name.outputs.tags }}
           # Links the package to the repo, so it inherits the repo's access.
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha,scope=${{ inputs.service }}
-          cache-to: type=gha,mode=max,scope=${{ inputs.service }}
+          cache-to: type=gha,mode=${{ inputs.cache-mode }},scope=${{ inputs.service }}
