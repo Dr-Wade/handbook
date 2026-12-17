@@ -55,26 +55,24 @@ suite on the exact commit that deploys.
 
 ## Workflow files
 
-Each file does one thing. A repo's own files hold its own test commands; everything generic is a
-shared reusable workflow in this repository, called at the `workflows-v1` tag.
-
-The tag follows `main`: [`workflows-tag.yml`](.github/workflows/workflows-tag.yml) moves it each
-time a change to the workflows is merged, so a compatible change (a new optional input, a fix)
-reaches every repo with no pin to move. A change a caller has to follow (a new required input, a
-removed one, a permission the caller must now grant) is the next major: the same PR sets `MAJOR`
-in that file to `v2`, `workflows-v1` stays where it was, and each repo moves when it adopts the
-change. A repo that pins a commit instead, from before the tag existed, moves to the tag when its
-workflows are next touched.
+Each file does one thing, and each repo holds all of its own, shaped like
+[the starter's](https://github.com/Dr-Wade/starter/tree/main/.github/workflows): a new project
+starts with them, an existing one copies the part it lacks. Nothing in a pipeline is called by
+reference from another repo, so what it does is in the repo, reviewed in the repo's PRs and run
+first by the repo's own runs. Logic worth sharing goes into an action with versions that each
+repo pins, as [`Dr-Wade/dokploy-deploy-action`](https://github.com/Dr-Wade/dokploy-deploy-action)
+is; a repo moves to a new version in a PR of its own. A change to the conventions reaches the
+repos as one PR each, made from the starter's diff.
 
 | File | Trigger | Does | Never |
 |---|---|---|---|
 | `pr-check.yml` | `pull_request` | The PR check, below | builds images, deploys, measures coverage |
 | `suite.yml` | `workflow_call`, and the `full-ci` label | The full suite, below | pushes images, deploys |
-| `release.yml` | push to `develop` / `main` | Calls the others: `suite.yml` and, beside it, [`publish-image.yml`](.github/workflows/publish-image.yml) per changed service; once both passed, [`promote-image.yml`](.github/workflows/promote-image.yml) gives the image its tags and [`deploy-dokploy.yml`](.github/workflows/deploy-dokploy.yml) redeploys | holds test or build steps of its own |
+| `release.yml` | push to `develop` / `main` | Calls `suite.yml` and, beside it, builds an image per changed service, pushed as `ci-<sha>`; once both passed, a deploy job per service gives the image its tags and redeploys it | runs tests itself, deploys an image whose suite did not pass |
 
 `release.yml` is the only file a push triggers. A repo whose full suite is still called
-`build.yml` renames it to `suite.yml` when its workflows are next touched: "build" reads as the
-image build.
+`build.yml` (or whose release is `deploy.yml`) renames them when its workflows are next touched:
+"build" reads as the image build.
 
 ```yaml
 # release.yml, one image
@@ -90,39 +88,75 @@ permissions:
 jobs:
   suite:
     uses: ./.github/workflows/suite.yml
+
   # Beside the suite, not after it: pushed as ci-<sha>, which nothing deploys.
   image:
-    permissions: { contents: read, packages: write, id-token: write }
-    uses: Dr-Wade/handbook/.github/workflows/publish-image.yml@workflows-v1
-    with: { service: app }
-  # The tags a deploy reads, only once the suite passed on this commit.
-  promote:
-    needs: [ suite, image ]
-    permissions: { packages: write }
-    uses: Dr-Wade/handbook/.github/workflows/promote-image.yml@workflows-v1
-    with:
-      service: app
-      from: ci-${{ github.sha }}
-      to: ${{ github.sha }} latest
-  deploy:
-    needs: promote
     if: vars.DOKPLOY_URL != ''
-    permissions: { contents: read, id-token: write }
-    uses: Dr-Wade/handbook/.github/workflows/deploy-dokploy.yml@workflows-v1
-    with:
-      dokploy-url: ${{ vars.DOKPLOY_URL }}
-      application-id: ${{ vars.DOKPLOY_APP_ID }}
-      infisical-url: ${{ vars.INFISICAL_URL }}
-      infisical-project-id: ${{ vars.INFISICAL_PROJECT_ID }}
-      infisical-identity-id: ${{ vars.INFISICAL_IDENTITY_ID }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The VM is thrown away after the job: removing the builder only costs time.
+      - uses: docker/setup-buildx-action@v4
+        with:
+          cleanup: false
+      # Registry names are lower case; an owner may not be.
+      - run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}/app" >> "$GITHUB_ENV"
+      - uses: docker/build-push-action@v7
+        with:
+          push: true
+          build-args: APP_VERSION=${{ github.sha }}
+          tags: ${{ env.IMAGE }}:ci-${{ github.sha }}
+          cache-from: type=gha,scope=app
+          cache-to: type=gha,mode=min,scope=app
+
+  # Once the suite passed on this commit: the tags a deploy reads, then the redeploy.
+  deploy:
+    needs: [ suite, image ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write   # the Infisical login
+    steps:
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Promote the image
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/app"
+          docker buildx imagetools create --tag "$image:$GITHUB_SHA" --tag "$image:latest" "$image:ci-$GITHUB_SHA"
+      - uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
+        with:
+          method: oidc
+          identity-id: ${{ vars.INFISICAL_IDENTITY_ID }}
+          domain: ${{ vars.INFISICAL_URL }}
+          project-id: ${{ vars.INFISICAL_PROJECT_ID }}
+          env-slug: ci
+          secret-path: /
+      - uses: Dr-Wade/dokploy-deploy-action@50962bea0f6b1ebee12d2bc5ef71cd23e2c0d54b # v1.4.0
+        with:
+          dokploy_url: ${{ vars.DOKPLOY_URL }}
+          api_key: ${{ env.DOKPLOY_TOKEN }}
+          application_id: ${{ vars.DOKPLOY_APP_ID }}
+          wait_for_deployment: "true"
 ```
 
-Both shared jobs log in to Infisical with the job's OIDC token (`id-token: write`, deploy.md
-§ Configuration): the deploy for `DOKPLOY_TOKEN`, the image build for a secret it needs, such as a
-read-only token for a private dependency (`infisical-ci-path` and `secret-envs`; the header of
-[`publish-image.yml`](.github/workflows/publish-image.yml) has an example). A called workflow can
-ask for no more than its caller grants, so the caller grants `id-token: write` to both even when
-the build needs no secret.
+A job that reads a secret logs in to Infisical with its own OIDC token (`id-token: write`,
+deploy.md § Configuration): the deploy for `DOKPLOY_TOKEN` and, with the deploy action's
+Infisical inputs, the app's env; an image build that needs one (a read-only token for a private
+dependency) reads it the same way before the build and passes it to `build-push-action` as a
+BuildKit secret (`secret-envs: <id>=<NAME>`), never as a build argument. The deploy job reads it
+after the promote, so nothing the build ran saw it.
 
 A repo with no tests yet still has a `suite.yml`: its typecheck and build, so that a broken build
 stops at the suite and not half way through a deploy.
@@ -225,7 +259,7 @@ jobs:
     if: >-
       (github.event.action == 'labeled' && github.event.label.name == 'full-ci') ||
       (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'full-ci'))
-    uses: ./.github/workflows/build.yml
+    uses: ./.github/workflows/suite.yml
 ```
 
 A project may also escalate by path (database migrations run the full suite without a label),
@@ -245,8 +279,8 @@ as long as ordinary PRs stay under 2 minutes.
   install again, so shorter parts stay together. Tests whose coverage is measured together stay
   in one job: merging coverage across jobs costs more than it saves. The PR check stays one job,
   since its budget is minutes.
-- It is a reusable workflow (`build.yml` with `on: workflow_call`) that the deploy workflow
-  calls, so the gate and the deploy can't drift apart.
+- It is a reusable workflow of the repo (`suite.yml` with `on: workflow_call`) that
+  `release.yml` calls, so the gate and the deploy can't drift apart.
 - **Merges in a row share a run.** One concurrency group per branch, without
   `cancel-in-progress`: a running suite is never stopped, at most one run waits behind it, and a
   newer push replaces the waiting one. Four merges in a row cost two suites, not four. The

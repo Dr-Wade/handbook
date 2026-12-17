@@ -17,17 +17,18 @@ from `develop` into `main` / `master`.
 ## The pipeline
 
 ```
-push ─┬─▶ suite.yml (full suite) ─────────────────────────────────────┐
-      └─▶ changed services ─▶ publish-image.yml per service ──────────┴─▶ promote-image.yml ─▶ Dokploy redeploy, wait
-                              build, push as ci-<sha>                      ci-<sha> → <sha>, dev / latest
+push ─┬─▶ suite.yml (full suite) ───────────────────────────┐
+      └─▶ changed services ─▶ image job per service ────────┴─▶ deploy job per service
+                              build, push as ci-<sha>             re-tag ci-<sha> → <sha>, dev / latest,
+                                                                  Dokploy redeploy, wait
 ```
 
 - **The deploy `needs:` the full suite.** No path, manual trigger included, deploys code whose
   full suite did not pass. A `workflow_dispatch` input that skips tests or E2E is not allowed.
 - **Images build beside the suite, not after it.** The image job does not wait for the suite:
-  it pushes the image as `ci-<sha>`, a tag nothing deploys from, and the promote job, which
-  `needs:` both the suite and the image, gives it the commit and environment tags once the suite
-  passed. Merge to deployed takes the longer of the two instead of their sum (85–380 s less per
+  it pushes the image as `ci-<sha>`, a tag nothing deploys from, and the deploy job, which
+  `needs:` both the suite and the image, first gives it the commit and environment tags
+  (`docker buildx imagetools create`, a re-tag), then redeploys. Merge to deployed takes the longer of the two instead of their sum (85–380 s less per
   project). A red suite leaves a `ci-<sha>` image that nothing points at; `<sha>`, `dev-<sha>` and
   the environment tags only ever name an image whose suite passed. An image that needs
   something the suite produces (a bundle it uploads) is built as soon as the job producing it
@@ -51,10 +52,9 @@ push ─┬─▶ suite.yml (full suite) ─────────────
   Dokploy application: source *Docker*, image `ghcr.io/<owner>/<repo>/<service>:<environment
   tag>`, registry credentials of a service identity (never a person's login), and *Autodeploy*
   off: the pipeline triggers the redeploy, Dokploy does not watch the branch.
-- **The shared workflows do the generic steps** ([`ci.md`](ci.md#workflow-files)):
-  `publish-image.yml` builds and pushes one image (as `ci-<sha>` when given no environment tag),
-  `promote-image.yml` re-tags a tested one, and
-  `deploy-dokploy.yml` redeploys and waits on the 1-vCPU runner, since it only polls.
+- **Each repo's jobs are its own**, shaped like the starter's
+  ([`ci.md`](ci.md#workflow-files)); what is shared is the deploy action, pinned by commit with
+  its version in a comment, like every action from outside GitHub.
 - **The redeploy is triggered with
   [`Dr-Wade/dokploy-deploy-action`](https://github.com/Dr-Wade/dokploy-deploy-action) and
   `wait_for_deployment: "true"`**: the pipeline goes red when the deployment itself fails, not
@@ -105,7 +105,7 @@ depend on the date or are flaky, which ci.md asks to fix anyway.
   JSON array per deployed service (`.github/env-required/<service>.json`; a single-service repo
   may keep one `.github/env-required.json`), and a test checks each against the config schema's
   required keys, so the two can't drift. The deploy passes it as
-  `required_env_file` (`required-env-file` to `deploy-dokploy.yml`): when the Infisical folder
+  `required_env_file`: when the Infisical folder
   lacks one, the deploy fails naming it, before the env is written or the app redeployed. Names
   only: a value that is blank or invalid still shows as the app's own boot error.
 - **CI secrets** live in Infisical's `ci` environment and GitHub stores none. A job logs in with
@@ -115,9 +115,9 @@ depend on the date or are flaky, which ci.md asks to fix anyway.
   `ci:/<repo>`, which imports `/`. The identity's OIDC claims name the repositories and the
   branches that deploy, so a workflow anywhere else can't log in.
 - **A secret the image build needs** (a read-only token for a private git dependency, such as a
-  company's private design repo) is a CI secret too, in `ci:/<repo>`. `publish-image.yml` reads
-  it the same way and mounts it as a BuildKit secret (`secret-envs`), never a build argument: a
-  build argument stays in the image's history. The repo's own PR check and suite read it with
+  company's private design repo) is a CI secret too, in `ci:/<repo>`. The image job reads it
+  the same way and hands it to `build-push-action` as a BuildKit secret (`secret-envs`), never a
+  build argument: a build argument stays in the image's history. The repo's own PR check and suite read it with
   `Infisical/secrets-action` in the job that installs.
 - **Local development** reads `.infisical.yaml` at the root (instance, project, `local`, folder):
   `infisical run -- pnpm dev`, or `infisical export > .env`. There is no `.env.example`: the
