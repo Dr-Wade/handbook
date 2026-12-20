@@ -159,3 +159,11 @@ after the fact; a decision that is reversed gets a new entry.
   advisory AI check for primitives overridden at a call site, too narrow to earn a run's time once
   raw colours fail lint. A rule against raw `<button>`s was tried and dropped: most are legitimate
   (menu items, rows that expand), and lint cannot tell them from a hand-made control.
+
+- **2026-12-20 — "Changed" is measured since the last success, not since the previous push.** A
+  deploy that published the services changed by the push alone lost work twice in a row: a run
+  whose E2E failed published nothing, the follow-up that fixed only the test was green but
+  changed no service, and the merged change never reached staging until someone noticed it
+  missing. Each service is now diffed from the commit it was last published from, read from the
+  deploy runs, and any suite step that skips when nothing changed is diffed from its last pass,
+  so a red run's changes ship with the next green push and never skip the tests that failed them.

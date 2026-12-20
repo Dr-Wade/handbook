@@ -22,9 +22,17 @@ push ─▶ build.yml (full suite) ─▶ detect changed services ─▶ publish
 
 - **The deploy `needs:` the full suite.** No path, manual trigger included, deploys a commit whose
   full suite did not pass. A `workflow_dispatch` input that skips tests or E2E is not allowed.
-- **Only the services that changed are published** (`dorny/paths-filter` or the same "what
-  changed" step as the PR check). A change to a shared package publishes every service that
+- **Only the services that changed are published**, and "changed" means **since the commit that
+  service was last published from** on that branch, not since the previous push. Diffing against
+  the previous push loses work: a run whose E2E fails publishes nothing, and the follow-up that
+  fixes only the test is green but changed no service, so the first change never ships. Read the
+  last publish from the deploy runs themselves (the newest run on the branch, at an ancestor
+  commit, whose publish job for that service succeeded) and diff from there; with none found, or
+  runs that can't be read, publish. A change to a shared package publishes every service that
   imports it.
+- **A suite step that skips on "nothing changed" uses the same base**: the last commit where it
+  passed, not the previous push. Otherwise a push that skips E2E would publish a pending change
+  that failed it.
 - **Images go to GHCR** as `ghcr.io/<owner>/<repo>/<service>`, tagged with the environment and
   the commit, built with Buildx and the GHA layer cache (`cache-from: type=gha,scope=<service>`).
 - **Dokploy pulls the image**; it never builds from source on the server. A build there competes
