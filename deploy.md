@@ -33,9 +33,17 @@ push ─┬─▶ suite.yml (full suite) ─────────────
   the environment tags only ever name an image whose suite passed. An image that needs
   something the suite produces (a bundle it uploads) is built as soon as the job producing it
   ends, still beside the rest of the suite.
-- **Only the services that changed are published** (`dorny/paths-filter` or the same "what
-  changed" step as the PR check). A change to a shared package publishes every service that
+- **Only the services that changed are published**, and "changed" means **since the commit that
+  service was last published from** on that branch, not since the previous push. Diffing against
+  the previous push loses work: a run whose E2E fails publishes nothing, and the follow-up that
+  fixes only the test is green but changed no service, so the first change never ships. Read the
+  last publish from the deploy runs themselves (the newest run on the branch, at an ancestor
+  commit, whose deploy job for that service succeeded) and diff from there; with none found, or
+  runs that can't be read, publish. A change to a shared package publishes every service that
   imports it.
+- **A suite step that skips on "nothing changed" uses the same base**: the last commit where it
+  passed, not the previous push. Otherwise a push that skips E2E would publish a pending change
+  that failed it.
 - **Images go to GHCR** as `ghcr.io/<owner>/<repo>/<service>`, tagged with the environment and
   the commit, built with Buildx and the GHA layer cache (`cache-from: type=gha,scope=<service>`,
   `cache-to: type=gha,mode=min,scope=<service>`). `mode=min` caches the final image's layers;
