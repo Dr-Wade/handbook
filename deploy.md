@@ -9,6 +9,7 @@ the full suite, and nothing else.
 |---|---|---|
 | `develop` | staging | `dev`, `dev-<sha>` |
 | `main` / `master` | production | `latest`, `<sha>` |
+| any, before the suite passed | none | `ci-<sha>` |
 
 A project with a single environment deploys from `main` only. Releasing to production is a PR
 from `develop` into `main` / `master`.
@@ -16,33 +17,52 @@ from `develop` into `main` / `master`.
 ## The pipeline
 
 ```
-push ─▶ build.yml (full suite) ─▶ detect changed services ─▶ publish-service.yml per service
-                                                              build image ─▶ push to GHCR ─▶ Dokploy redeploy, wait
+push ─┬─▶ suite.yml (full suite) ───────────────────────────┐
+      └─▶ changed services ─▶ image job per service ────────┴─▶ deploy job per service
+                              build, push as ci-<sha>             re-tag ci-<sha> → <sha>, dev / latest,
+                                                                  Dokploy redeploy, wait
 ```
 
-- **The deploy `needs:` the full suite.** No path, manual trigger included, deploys a commit whose
+- **The deploy `needs:` the full suite.** No path, manual trigger included, deploys code whose
   full suite did not pass. A `workflow_dispatch` input that skips tests or E2E is not allowed.
+- **Images build beside the suite, not after it.** The image job does not wait for the suite:
+  it pushes the image as `ci-<sha>`, a tag nothing deploys from, and the deploy job, which
+  `needs:` both the suite and the image, first gives it the commit and environment tags
+  (`docker buildx imagetools create`, a re-tag), then redeploys. Merge to deployed takes the longer of the two instead of their sum (85–380 s less per
+  project). A red suite leaves a `ci-<sha>` image that nothing points at; `<sha>`, `dev-<sha>` and
+  the environment tags only ever name an image whose suite passed. An image that needs
+  something the suite produces (a bundle it uploads) is built as soon as the job producing it
+  ends, still beside the rest of the suite.
 - **Only the services that changed are published**, and "changed" means **since the commit that
   service was last published from** on that branch, not since the previous push. Diffing against
   the previous push loses work: a run whose E2E fails publishes nothing, and the follow-up that
   fixes only the test is green but changed no service, so the first change never ships. Read the
   last publish from the deploy runs themselves (the newest run on the branch, at an ancestor
-  commit, whose publish job for that service succeeded) and diff from there; with none found, or
+  commit, whose deploy job for that service succeeded) and diff from there; with none found, or
   runs that can't be read, publish. A change to a shared package publishes every service that
   imports it.
 - **A suite step that skips on "nothing changed" uses the same base**: the last commit where it
   passed, not the previous push. Otherwise a push that skips E2E would publish a pending change
   that failed it.
 - **Images go to GHCR** as `ghcr.io/<owner>/<repo>/<service>`, tagged with the environment and
-  the commit, built with Buildx and the GHA layer cache (`cache-from: type=gha,scope=<service>`).
+  the commit, built with Buildx and the GHA layer cache (`cache-from: type=gha,scope=<service>`,
+  `cache-to: type=gha,mode=min,scope=<service>`). `mode=min` caches the final image's layers;
+  `mode=max` also exports every intermediate stage, which took 43–153 s on every build and paid
+  back in a third of them. Keep `max` only for an image whose intermediate install is reused on
+  most builds, measured.
+- **What changes on every commit comes last in the Dockerfile.** A build argument's value is
+  part of the cache key of every `RUN` after its declaration, so the app version (the commit)
+  is declared in the final stage, after the dependency layers; declared at the top, it re-ran a
+  67–106 s dependency install on every commit. The dependencies are installed in a layer of
+  their own from the manifests and the lockfile alone, so they are reused until those change.
 - **Dokploy pulls the image**; it never builds from source on the server. A build there competes
   with the running apps for CPU and disk, and nothing tested what it built. Each service is one
   Dokploy application: source *Docker*, image `ghcr.io/<owner>/<repo>/<service>:<environment
   tag>`, registry credentials of a service identity (never a person's login), and *Autodeploy*
   off: the pipeline triggers the redeploy, Dokploy does not watch the branch.
-- **The shared workflows do the generic steps** ([`ci.md`](ci.md#workflow-files)):
-  `publish-image.yml` builds and pushes one image, `promote-image.yml` re-tags a tested one, and
-  `deploy-dokploy.yml` redeploys and waits on the 1-vCPU runner, since it only polls.
+- **Each repo's jobs are its own**, shaped like the starter's
+  ([`ci.md`](ci.md#workflow-files)); what is shared is the deploy action, pinned by commit with
+  its version in a comment, like every action from outside GitHub.
 - **The redeploy is triggered with
   [`Dr-Wade/dokploy-deploy-action`](https://github.com/Dr-Wade/dokploy-deploy-action) and
   `wait_for_deployment: "true"`**: the pipeline goes red when the deployment itself fails, not
@@ -58,6 +78,14 @@ the tested image (`docker buildx imagetools create`, or Dokploy pointed at the c
 rebuilding it from `main`: a rebuild can pull a different base image or dependency and ships
 something nothing tested. Projects that still rebuild on `main` move to promotion when their
 deploy workflow is next touched.
+
+**A promotion does not run the suite again.** When `main` releases the exact tree a `develop`
+commit had (a fast-forward, a release PR merged as is), and that commit's images carry
+`dev-<sha>` (written only once its suite passed), `main` re-tags them and skips the suite: the
+code it deploys already passed it, and the images are the ones that did. The release decides
+this in a first job, from the tree and the registry; a `main` commit with a tree of its own (a
+hotfix) runs the suite and builds as usual. What the skip gives up is a second run of tests that
+depend on the date or are flaky, which ci.md asks to fix anyway.
 
 ## Configuration
 
@@ -81,12 +109,24 @@ deploy workflow is next touched.
   job). A variable with no value fails the deploy, not the running app: Dokploy refuses a missing
   reference, and the new container refuses to boot without a required variable while Swarm keeps
   the old one serving. `health_url` with `expected_commit` turns that into a red pipeline.
+- **The deploy knows the names the app can't boot without.** They sit next to the workflows, a
+  JSON array per deployed service (`.github/env-required/<service>.json`; a single-service repo
+  may keep one `.github/env-required.json`), and a test checks each against the config schema's
+  required keys, so the two can't drift. The deploy passes it as
+  `required_env_file`: when the Infisical folder
+  lacks one, the deploy fails naming it, before the env is written or the app redeployed. Names
+  only: a value that is blank or invalid still shows as the app's own boot error.
 - **CI secrets** live in Infisical's `ci` environment and GitHub stores none. A job logs in with
   its GitHub OIDC token (`permissions: id-token: write`, the identity in the `INFISICAL_IDENTITY_ID`
   variable) and reads them at run time with `Infisical/secrets-action`. `ci:/` holds what every
   repo of the project needs (`DOKPLOY_TOKEN`); a repo with secrets of its own gets
   `ci:/<repo>`, which imports `/`. The identity's OIDC claims name the repositories and the
   branches that deploy, so a workflow anywhere else can't log in.
+- **A secret the image build needs** (a read-only token for a private git dependency, such as a
+  company's private design repo) is a CI secret too, in `ci:/<repo>`. The image job reads it
+  the same way and hands it to `build-push-action` as a BuildKit secret (`secret-envs`), never a
+  build argument: a build argument stays in the image's history. The repo's own PR check and suite read it with
+  `Infisical/secrets-action` in the job that installs.
 - **Local development** reads `.infisical.yaml` at the root (instance, project, `local`, folder):
   `infisical run -- pnpm dev`, or `infisical export > .env`. There is no `.env.example`: the
   schema documents the variables.
@@ -111,7 +151,13 @@ booting, and requests fail for as long as the boot takes, migrations included: 1
   *healthy* before stopping the old container and sends it no traffic until then. It is in the
   image, not in Dokploy, so it is versioned with the code. Probe with something the image has:
   `node -e "fetch(…)"` in a Node image, `wget` in an Alpine-based nginx one, never `curl` by
-  default. Give it a start period that covers the migrations.
+  default. Give it a start period that covers the migrations, and a start interval of 2 s
+  (`HEALTHCHECK --interval=30s --start-period=60s --start-interval=2s`): during the start period
+  Docker checks every start interval, so the new container takes traffic about 2 s after it is
+  ready rather than up to a whole `--interval` later (a deploy waited 56 s for its first check at
+  `--interval=30s`). The start interval needs Docker Engine 25 or later on the server (an older
+  engine ignores it) and Dockerfile syntax 1.6 or later where the file pins one: a
+  `# syntax=docker/dockerfile:1.4` line refuses it as an unknown flag.
 - **HTTP services keep start-first.** Dokploy's default already is; setting it explicitly
   (*Advanced → Swarm Settings → Update Config*,
   `{"Parallelism": 1, "Order": "start-first", "FailureAction": "rollback", "Monitor": 30000000000}`)

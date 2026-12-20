@@ -160,6 +160,102 @@ after the fact; a decision that is reversed gets a new entry.
   raw colours fail lint. A rule against raw `<button>`s was tried and dropped: most are legitimate
   (menu items, rows that expand), and lint cannot tell them from a hand-made control.
 
+- **2026-12-04 — OpenVue replaces PrimeVue; Reka UI is the fallback.** PrimeVue was held at 4
+  (2026-11-04) because its next majors need a licence. The same app was rebuilt on three
+  candidates and deployed side by side: OpenVue, Reka UI with a component layer of our own, and
+  shadcn-vue. OpenVue, an MIT fork of PrimeVue 4.5, took its codemod and renames only, with no
+  API differences: presets, `--p-` variables, `p-` classes and services carried over, so an
+  org's existing preset and CSS keep its look. A tuned preset also answered the complaint that
+  PrimeVue apps all look alike: most of that came from the default preset, not the library. Reka
+  UI gave the cleanest re-theming per org and a smaller bundle, at the cost of owning every
+  component, the data table included. shadcn-vue is Reka plus generated code to own, and its CLI
+  and defaults needed the most fixing. OpenVue is younger than the library it forks, so Reka UI
+  stays the fallback: move when OpenVue stops shipping releases, falls behind a Vue minor, or
+  changes its licence.
+
+- **2026-12-07 — One identity per app writes its head; tabs read «Page — App».** An org's apps
+  had drifted: one with a full icon set and manifest, one with a single PNG, two with the
+  browser's default globe, two sharing an identical icon, and titles in three formats (one app
+  appended its environment, where a narrow tab cut it off). Each app now has an entry in one
+  identity file next to the org's design tokens, and a Vite plugin generates the head and the
+  files from it, so there is nothing left to copy by hand and nothing to drift. Icons are the
+  org's mark recoloured onto one background per app, so the apps stay one family and remain
+  distinguishable in a tab strip or on a home screen. The environment goes in front of the title
+  (`[dev] `), where a tab still shows it.
+
+- **2026-12-08 — The deploy checks the app's required variable names before it writes the env.**
+  A variable a new release made required, set in no environment, took a staging deploy down to a
+  health timeout: Dokploy reported the deployment done, the new container refused to boot, Swarm
+  kept the old one, and the cause was only in the container's log. A per-repo check that logged in
+  to the vault and compared names was written once and dropped: it copied the deploy action's
+  vault code into the app. The action now takes the list itself (`required_env_file`) and fails
+  before writing anything when the folder lacks a name. The list sits next to the workflows and a
+  test ties it to the config schema; names only, since nothing in CI reads a value.
+
+- **2026-12-15 — The `workflows-v1` tag exists and follows `main`; build secrets come from
+  Infisical.** `ci.md` had always told repos to call the shared workflows at `workflows-v1`, but
+  the tag was never made, so each repo pinned a commit of its own and fell behind. A tag that a
+  person moves after each merge would fall behind the same way; a workflow moves it when the
+  workflows change, and a change callers must follow is a new major rather than a moved tag.
+  `publish-image.yml` took build secrets only from the caller's GitHub secrets, so a repo needing
+  one (a token for a private design repo) had to store it in GitHub against `deploy.md`; it now
+  logs in to Infisical with the job's OIDC token, as `deploy-dokploy.yml` does. That makes
+  `id-token: write` a permission every caller grants; it went in with the tag's first move, and
+  the repos already calling the tag were written to grant it.
+
+- **2026-12-17 — Vitest's worker count is measured on the runner; shared workers release what
+  each test made; `ATLAS_BOT_LOGIN` is an organisation variable.** An audit of the PR checks
+  found three things. Vitest's default worker count, the cores minus one, is one worker on a
+  private repo's 2-vCPU runner. Two workers took 35–45% off on two pinned laptop cores, but on
+  the runner itself the gain ranged from a third off to 15% slower, and was nothing for most
+  suites, so the count is set where a CI run shows the gain, not everywhere. A component suite
+  sharing its workers (`--no-isolate`) kept every test's app alive, and its CI time grew three
+  times faster than its tests once the workers reached the runner's 2 GB heap ceiling, while a
+  laptop's 4 GB ceiling hid it; releasing what each test makes halved the suite on CI. And the
+  skip for Atlas-verified heads named a repository variable that only one of the 21 repositories
+  using it had set, so it never fired; an organisation variable reaches every repository of the
+  org, private ones included on the Free plan, and a new repository needs nothing.
+
+- **2026-12-17 — Images build beside the full suite; the suite gets as many jobs as its slow
+  parts; setup is measured, not assumed.** A review of the projects' runs found that the longest
+  wait between a merge and the deploy was scheduling, not slow tests: every image job started
+  when the whole suite had ended, so build time was added to test time (85–380 s per project), and
+  every full suite ran its lint, tests, browser tests and E2E one after another in one job
+  (50–350 s more than its longest part). Images are now built beside the suite and pushed as
+  `ci-<sha>`, a tag nothing deploys; once the suite passed, the deploy job gives them the commit
+  and environment tags before it redeploys, so the deploy gate is unchanged and `<sha>` still only names an image that
+  passed. A part of the full suite that takes more than about two minutes and needs nothing the
+  others build is its own job; the PR check stays one job. Setup steps were timed in the same
+  runs, and each rule in ci.md § Setting up a job replaces a step that cost 3–48 s per job: pnpm
+  from its release instead of `pnpm/action-setup`, the lockfile checked against
+  `minimumReleaseAge` once per run, Playwright's cached headless shell without apt, databases
+  started in the background, image builds that keep their builder. The GHA layer cache exports
+  `mode=min`: `max` took 43–153 s per build and paid back in a third of them. Health checks get a
+  2 s start interval, since the first check came up to `--interval` after the app was ready.
+
+- **2026-12-17 — A `main` that promotes `develop`'s tested images skips the suite.** A release
+  whose tree is the tree a `develop` commit had already passed the suite there, and the images it
+  deploys are the ones that did; running the suite again on `main` delayed production by 10
+  minutes to tell nothing new, apart from tests that depend on the date or are flaky, which are
+  bugs to fix. A `main` commit with a tree of its own (a hotfix) still runs the suite and builds.
+
+- **2026-12-17 — The shared reusable workflows are retired; each repo holds its pipeline, shaped
+  like the starter's.** They were made on 2026-11-18 so every repo would build and deploy the same
+  way and a fix would land once. A month later three repos of about twenty-five called them, one
+  pinned to a commit from before the tag existed, and the starter carried jobs of its own, so
+  every project made from it did too. The rollout of the same day showed that sharing would not
+  have saved much: what changed in each repo was its job graph, the split of its suite, its
+  Dockerfile and the setup steps inside its jobs, none of which a reusable workflow can hold, while
+  what it does hold came to a dozen lines around `build-push-action`. Its constraints made the
+  pipelines that used it worse: every call is a job of its own (a re-tag became an extra job
+  before the deploy), a caller grants permissions even to jobs that are skipped, and steps can't
+  be shared. And a moving tag changes every repo's production release at once, run for the first
+  time in a release after the merge. A repo's pipeline is now all in the repo, reviewed in its PRs
+  and run first by its own runs; a convention change reaches the repos as one PR each, made from
+  the starter's diff. Logic worth sharing is an action with versions that each repo pins, as
+  `dokploy-deploy-action` already is. The `workflows-v1` tag no longer moves and stays for the
+  repos still calling it until they move.
+
 - **2026-12-20 — "Changed" is measured since the last success, not since the previous push.** A
   deploy that published the services changed by the push alone lost work twice in a row: a run
   whose E2E failed published nothing, the follow-up that fixed only the test was green but
