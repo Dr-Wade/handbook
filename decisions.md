@@ -274,3 +274,17 @@ after the fact; a decision that is reversed gets a new entry.
   as its children and exits when either dies; ports are named and handed out by the CLI;
   `healthPath` is the API's health route through the proxy; the Infisical pull names its project.
   The rules are in `ci.md` § Atlas previews.
+
+- **2026-12-21 — Forms, feedback, errors and logs have one standard.** A survey of the apps found
+  four ways to build a form (a form library, two home-made composables, ad hoc refs), validation
+  in the API only, the client only or both with different rules, four toast systems, five error
+  body shapes and no request id anywhere, so a message a person saw could not be traced to a log
+  line. One server logged its errors as plain text, which the error alert, reading JSON levels,
+  never saw. The form library (FormKit) was where its app worked around its tools the most:
+  attributes it owned and overwrote, a debounce tests had to wait out, a polling loop to know when
+  validation was done, built-in messages in English. The standard (stack.md, Backend and
+  Frontend) takes the best of what the apps already had: the starter's `useForm` on the shared
+  Zod schema, a field that wires its control through a slot, a focus-taking error summary, one
+  toast behaviour on vue-sonner behind the kit's `notify`, one action wrapper and a global error
+  net, one error body with a request id, and one log line contract. A form library was kept out
+  rather than spread: it would bring its own theme and validation to every app that uses the kit.
