@@ -43,12 +43,13 @@ changes with it.
 | Server state | TanStack Query; TanStack DB when the app works offline | 5 / 0.x |
 | Styling | Tailwind via its Vite plugin (no PostCSS) | 4 |
 | Components | OpenVue (Aura preset, `definePreset`), OpenIcons | 1 / 1 |
+| Toasts | vue-sonner, through `@memento/ui`'s `notify` | 2 |
 | i18n | vue-i18n | 11 |
 | Unit tests | Vitest | 5 |
 | E2E | Playwright | 1.x |
 | Lint | ESLint flat config, [`@drwade/eslint-config`](https://github.com/Dr-Wade/eslint-config) | 10 |
-| Errors | Sentry (`@sentry/nestjs`, `@sentry/vue`); no DSN, no calls | 11 |
-| Logs | pino to stdout, `nestjs-pino` in Nest | 10 |
+| Errors | Sentry (`@sentry/nestjs`, `@sentry/vue`, `@sentry/vite-plugin`); no DSN, no calls | 11 |
+| Logs | pino JSON to stdout, `nestjs-pino` in Nest | 10 |
 | Files | `@aws-sdk/client-s3` against any S3-compatible store | 3 |
 | Mail | nodemailer, behind an `isConfigured()` check | — |
 | Hosting | Docker images on Dokploy, see [`deploy.md`](deploy.md) | — |
@@ -103,12 +104,56 @@ A small app drops `worker`, `queues` and `docs`. A single-tenant app drops the t
   and worker passes the project's prefix: two projects on one Redis with the default `bull`
   prefix take each other's jobs.
 - **Sentry collects no request data.** Sentry 11 sends cookies, headers and bodies unless
-  `dataCollection` turns them off; errors and stack traces are what is needed.
+  `dataCollection` turns them off; errors and stack traces are what is needed. A release is the
+  commit's SHA; the client's source maps are uploaded at build (`@sentry/vite-plugin`) and deleted
+  from the bundle; no tracing; the user, if set at all, is an opaque id.
+- **Every request has an id.** Taken from `X-Request-Id` or generated, returned in that header,
+  written on every log line the request causes and in every error body, so a message a person
+  reads leads to its log lines.
+- **One error shape, from one exception filter.** Every error answers
+  `{ error, code, requestId, fields? }`: `error` a sentence a person may read, `code` a stable
+  string the client maps to its own words, `fields` the validation issues as `path → message`
+  (the shared Zod schema's issues). A 5xx is logged once, at `error`, with its stack; the body
+  never carries one. Nest's default bodies (`statusCode`, `message: string[]`) don't reach a
+  client.
+- **Logs are pino JSON lines on stdout, one contract everywhere**: `level` as a word, `time`,
+  `service`, `env`, `release`, `msg`, and `err { type, message, stack }`; a request's line adds
+  `reqId`, the route pattern (never the raw path), `status`, `durationMs` and the tenant. Nest's
+  own logger goes through `nestjs-pino` too: a plain-text line is invisible to any alert that
+  reads levels. Credentials, cookies, tokens in URLs and e-mail addresses are redacted (pino's
+  `redact` with the starter's list).
 
 ### Frontend
 - **Server state is not Pinia state.** Fetching, caching and invalidation go through TanStack;
   Pinia holds UI state only.
-- **Forms** use a small `useForm()` composable with Zod validation, the same schemas the API uses.
+- **Forms** use a small `useForm(schema, initial)` composable, no form library (FormKit,
+  vee-validate): their own validation, theme and attribute handling end up worked around. The
+  rules:
+  - **One source of rules**: the shared Zod schema the API validates with, `pick`ed or extended
+    for a form. No rules typed in templates, no second rule set in the client.
+  - **Errors keyed by the field's full path**, the first issue per field kept. Validation runs on
+    submit, then on change for the fields already shown invalid. The API's `fields` land back on
+    their fields (`setServerErrors`), not in a toast.
+  - **The field component wires its control**: `id`, `aria-describedby`, `aria-invalid` and the
+    label through a slot (`@memento/ui`'s `Field`), never by patching the DOM.
+  - **A failed submit shows an error summary that takes focus** (`@memento/ui`'s
+    `ErrorSummary`), each error linking to its field. The submit button is never disabled for
+    an invalid form; it shows busy while submitting, and a second press then does nothing.
+  - **Messages are translated**: Zod issues through the app's i18n, fields named by their
+    visible label, never by the data path.
+  - **Unsaved changes are guarded**: a dirty form asks before a route change, `beforeunload` or
+    a dialog's Escape discards it.
+- **Feedback to the user has one behaviour.** Toasts go through `@memento/ui`'s `notify`
+  (vue-sonner): errors stay until closed, a success fades after 5 s (10 s with Undo), the same
+  message refreshes its toast instead of stacking, at most four show, and none takes focus. A
+  success toast only when the result isn't visible on the page. A destructive action offers Undo;
+  a confirm only where undo is impossible.
+- **Every user action goes through one wrapper** (`useAction().run` / `runOk`): busy state,
+  the error mapped to a message, the success signal the caller needs. The client maps the error's
+  `code` to its own words and shows a server's sentence only when it came with a status; a
+  network failure, 403 and 5xx have fixed texts (the 5xx with its request id), a 401 goes to
+  sign-in. **One global net** (`app.config.errorHandler` and `unhandledrejection`, bursts deduped,
+  aborts ignored) catches the rest, reports it to Sentry and tells the user once.
 - **Runtime config comes from `/api/config`**, not from build-time env: one image runs in every
   environment.
 - **The head has one author.** An org's apps share one identity file (name, short name,
@@ -145,8 +190,8 @@ A small app drops `worker`, `queues` and `docs`. A single-tenant app drops the t
 
 ## Things to avoid
 
-- **Observability "just in case".** No OpenTelemetry, Datadog or log shippers until there is
-  traffic that needs them: stdout logs plus Sentry first.
+- **Observability "just in case".** No OpenTelemetry, tracing or a log shipper of the app's
+  own: JSON on stdout, which the hosts' log stack collects, plus Sentry.
 - **Type-checking inside `vite build`.** Run `vue-tsc --noEmit` / `tsc --noEmit` as its own step,
   once.
 - **Proxying `/api` from the client's nginx.** The reverse proxy routes it; the client container
