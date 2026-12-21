@@ -459,7 +459,7 @@ Every app with a web UI has three, and none of them compares screenshots:
 - **Atlas's UI check**: after the code review, an agent opens the screens the change touches at
   desktop and phone width and sends back what is visibly broken (cut-off text, a control that does
   nothing, console errors), never taste. It needs nothing in the repo beyond what Atlas needs to
-  show the app: a preview recipe or an `atlas.json#sandbox`.
+  show the app: a [preview recipe](#atlas-previews) or an `atlas.json#sandbox`.
 
 How axe runs:
 
@@ -476,6 +476,54 @@ How axe runs:
   `scripts/with-services.mjs <command>`): never the developer's, never a shared port.
 - **The starter has all of it**: the `ui` block in `eslint.config.js`, `e2e/gates/`,
   `scripts/services.mjs` and the `atlas.json` entries.
+
+## Atlas previews
+
+Atlas serves a branch as a preview: `preview up` runs the repo's `atlas.json#preview` (`setup`,
+then `prepare`, then `start`), waits for `healthPath` to answer on `PREVIEW_PORT` and routes the
+preview's URL there. While the preview is open Atlas probes that path again and restarts a
+preview that stops answering, so a recipe is written for that probe to tell the truth. The
+fields are in Atlas's `docs/atlas-json.md`; the [starter](https://github.com/Dr-Wade/starter)'s
+`atlas.json` is the reference recipe.
+
+```jsonc
+"preview": {
+  "ports": ["API"],
+  "prepare": [["sh", "scripts/preview-env.sh"], ["pnpm", "db:migrate"], ["pnpm", "--filter", "./api", "build"]],
+  "start": ["node", "scripts/preview.mjs"],
+  "daemonize": true,
+  "healthPath": "/api/health"
+}
+```
+
+- **One `start`: a supervisor whose children are the API and the dev server.** It forwards
+  SIGTERM, SIGINT and SIGHUP to both, and when either child exits it stops the other and exits
+  non-zero. With `daemonize: true` the CLI runs it in a process group of its own and stops that
+  group, so the recipe needs no `stop`. A dead supervisor takes the preview's port with it, the
+  probe fails and Atlas restarts the preview; an API that died behind a live dev server would go
+  unnoticed.
+- **Nothing is started in `prepare`.** A server backgrounded there (`nohup … &`) is outside the
+  process group the CLI tracks, so nothing watches or stops it; and the CLI runs under launchd on
+  macOS, without a console, where `nohup` exits at once ("can't detach from console") and the
+  server never starts. `prepare` pulls the env, migrates and builds.
+- **Named ports, never fixed ones.** `"ports": ["API"]` gives each preview a free port per name,
+  exported as `PREVIEW_PORT_API` to `prepare` and `start` (`${PORT_API}` in their arguments). The
+  supervisor starts the API on it and points the dev server's proxy at
+  `http://127.0.0.1:${PREVIEW_PORT_API}`. A fixed port collides with the next preview and with
+  whatever else runs on the host, and a process stopped by `pkill -f` may be someone else's.
+- **`healthPath` is the API's health route through the dev server's proxy** (`/api/health`),
+  and the supervisor starts the dev server only once the API answers it with 200. `/` is served
+  by Vite whether the API runs or not, so it proves nothing. Atlas counts an answer of 500 or
+  more as unhealthy (Memento-IT/atlas#574); before that, any answer passed, a proxy's 502
+  included, which is why the supervisor waits for a 200 itself.
+- **The built API, not a watch mode.** A watcher (`nest start --watch`, `tsx watch`) stays alive
+  when the API crashes, waiting for a file to change, so the supervisor never sees its child exit.
+  `prepare` builds the API and the supervisor runs it with `node`.
+- **Secrets come from the repo's Infisical `local` environment**, pulled in `prepare` with the
+  host's machine identity for that app, whose credentials sit in the per-app env file the CLI
+  loads on the host, never in the repo. A machine identity has no default project, so the pull
+  names it: `infisical export --env local --projectId <id> --path <folder>`, both read from
+  `.infisical.yaml`. The ports the supervisor sets win over the pulled file.
 
 ## Coverage
 
