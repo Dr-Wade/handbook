@@ -263,3 +263,14 @@ after the fact; a decision that is reversed gets a new entry.
   missing. Each service is now diffed from the commit it was last published from, read from the
   deploy runs, and any suite step that skips when nothing changed is diffed from its last pass,
   so a red run's changes ship with the next green push and never skip the tests that failed them.
+
+- **2026-12-21 — An Atlas preview's `start` is one supervisor, and its health is the API's.** Two
+  apps' previews reported healthy while every `/api/*` answered 502: their API was started in
+  `prepare` with `nohup … &`, which exits at once under launchd on macOS (no console), and
+  `healthPath` was `/`, which the dev server answers on its own. A third had the same recipe
+  behind an Infisical pull that failed, because a machine identity has no default project. The
+  API also ran on a fixed port, outside the process group the preview CLI tracks, stopped by
+  `pkill -f`. A recipe now starts one supervisor that runs the built API, then the dev server,
+  as its children and exits when either dies; ports are named and handed out by the CLI;
+  `healthPath` is the API's health route through the proxy; the Infisical pull names its project.
+  The rules are in `ci.md` § Atlas previews.
