@@ -274,3 +274,14 @@ after the fact; a decision that is reversed gets a new entry.
   as its children and exits when either dies; ports are named and handed out by the CLI;
   `healthPath` is the API's health route through the proxy; the Infisical pull names its project.
   The rules are in `ci.md` § Atlas previews.
+
+- **2026-12-28 — Every production release gets a SemVer version, its bump set by what it
+  changes.** Releases were named by date, so nobody could say which release a bug arrived in or
+  whether a release needed coordinating. The size of a release in lines or PRs was rejected as
+  the measure: a one-line change can break an API, and forty fixes are still a patch. The bump is
+  a label on each PR (no label is a patch), the release takes the biggest, and a label on the
+  release PR overrules it. The tag is made by the release workflow after the production deploy,
+  from the merged PR, by a sub-action of `dokploy-deploy-action` that each repo pins; working the
+  version out never fails a deploy. No version file and no changelog in the repo, because either
+  means a commit on `main` that `develop` must merge back. Conventional Commits with
+  release-please was rejected: a release PR already exists, and a second bot would fight it.

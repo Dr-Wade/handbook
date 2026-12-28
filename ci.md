@@ -79,6 +79,11 @@ repos as one PR each, made from the starter's diff.
 `build.yml` (or whose release is `deploy.yml`) renames them when its workflows are next touched:
 "build" reads as the image build.
 
+On `main`, `release.yml` also versions the release: a `version` job (`mode: plan`) beside the
+suite, whose `tag` the deploy adds to the images when it is not empty and whose failure never
+holds a deploy back, and a last `release` job (`mode: publish`) that `needs:` every deploy and
+tags the commit. `deploy.md` → *Versions* has the rules; the starter's `release.yml` has the jobs.
+
 ```yaml
 # release.yml, one image
 on:
