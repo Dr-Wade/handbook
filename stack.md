@@ -47,7 +47,7 @@ changes with it.
 | Unit tests | Vitest | 5 |
 | E2E | Playwright | 1.x |
 | Lint | ESLint flat config, [`@drwade/eslint-config`](https://github.com/Dr-Wade/eslint-config) | 10 |
-| Errors | Sentry (`@sentry/nestjs`, `@sentry/vue`); no DSN, no calls | 11 |
+| Errors | an `error` line on stdout with the stack; no error tracker | — |
 | Logs | pino to stdout, `nestjs-pino` in Nest | 10 |
 | Files | `@aws-sdk/client-s3` against any S3-compatible store | 3 |
 | Mail | nodemailer, behind an `isConfigured()` check | — |
@@ -93,7 +93,7 @@ A small app drops `worker`, `queues` and `docs`. A single-tenant app drops the t
 - **Multi-tenant only when the domain is.** `User` (better-auth) → `Member` (per tenant) →
   `MemberProfile`; every business row carries the tenant id, enforced in one guard plus a CASL
   ability factory, never per controller.
-- **Optional integrations no-op when unconfigured** (mail, Sentry, analytics): the app boots and
+- **Optional integrations no-op when unconfigured** (mail, analytics): the app boots and
   its tests run with an empty environment.
 - **`@Inject(Token)` on every constructor parameter.** Vitest's transform emits no decorator
   metadata. The API itself runs its `tsc` output, in development too: Swagger reads route
@@ -102,8 +102,10 @@ A small app drops `worker`, `queues` and `docs`. A single-tenant app drops the t
   module needs a client instance, which the service creates and closes on shutdown. Every queue
   and worker passes the project's prefix: two projects on one Redis with the default `bull`
   prefix take each other's jobs.
-- **Sentry collects no request data.** Sentry 11 sends cookies, headers and bodies unless
-  `dataCollection` turns them off; errors and stack traces are what is needed.
+- **Errors go to the log, not to an error tracker.** An unhandled error is one `error` line with
+  its stack, and an alert on those lines is what tells somebody. An app that customers use also
+  posts its browser errors to its own API, which logs them: cut to a fixed size, rate-limited, and
+  without query strings, tokens or anything the user typed.
 
 ### Frontend
 - **Server state is not Pinia state.** Fetching, caching and invalidation go through TanStack;
@@ -146,7 +148,7 @@ A small app drops `worker`, `queues` and `docs`. A single-tenant app drops the t
 ## Things to avoid
 
 - **Observability "just in case".** No OpenTelemetry, Datadog or log shippers until there is
-  traffic that needs them: stdout logs plus Sentry first.
+  traffic that needs them: stdout logs first.
 - **Type-checking inside `vite build`.** Run `vue-tsc --noEmit` / `tsc --noEmit` as its own step,
   once.
 - **Proxying `/api` from the client's nginx.** The reverse proxy routes it; the client container
