@@ -48,7 +48,7 @@ changes with it.
 | Unit tests | Vitest | 5 |
 | E2E | Playwright | 1.x |
 | Lint | ESLint flat config, [`@drwade/eslint-config`](https://github.com/Dr-Wade/eslint-config) | 10 |
-| Errors | Sentry (`@sentry/nestjs`, `@sentry/vue`, `@sentry/vite-plugin`); no DSN, no calls | 11 |
+| Errors | an `error` line on stdout with the stack; no error tracker | — |
 | Logs | pino JSON to stdout, `nestjs-pino` in Nest | 10 |
 | Files | `@aws-sdk/client-s3` against any S3-compatible store | 3 |
 | Mail | nodemailer, behind an `isConfigured()` check | — |
@@ -94,7 +94,7 @@ A small app drops `worker`, `queues` and `docs`. A single-tenant app drops the t
 - **Multi-tenant only when the domain is.** `User` (better-auth) → `Member` (per tenant) →
   `MemberProfile`; every business row carries the tenant id, enforced in one guard plus a CASL
   ability factory, never per controller.
-- **Optional integrations no-op when unconfigured** (mail, Sentry, analytics): the app boots and
+- **Optional integrations no-op when unconfigured** (mail, analytics): the app boots and
   its tests run with an empty environment.
 - **`@Inject(Token)` on every constructor parameter.** Vitest's transform emits no decorator
   metadata. The API itself runs its `tsc` output, in development too: Swagger reads route
@@ -103,10 +103,10 @@ A small app drops `worker`, `queues` and `docs`. A single-tenant app drops the t
   module needs a client instance, which the service creates and closes on shutdown. Every queue
   and worker passes the project's prefix: two projects on one Redis with the default `bull`
   prefix take each other's jobs.
-- **Sentry collects no request data.** Sentry 11 sends cookies, headers and bodies unless
-  `dataCollection` turns them off; errors and stack traces are what is needed. A release is the
-  commit's SHA; the client's source maps are uploaded at build (`@sentry/vite-plugin`) and deleted
-  from the bundle; no tracing; the user, if set at all, is an opaque id.
+- **Errors go to the log, not to an error tracker.** An unhandled error is one `error` line with
+  its stack, and an alert on those lines is what tells somebody. An app that customers use also
+  posts its browser errors to its own API, which logs them: cut to a fixed size, rate-limited, and
+  without query strings, tokens or anything the user typed.
 - **Every request has an id.** Taken from `X-Request-Id` or generated, returned in that header,
   written on every log line the request causes and in every error body, so a message a person
   reads leads to its log lines.
@@ -153,7 +153,8 @@ A small app drops `worker`, `queues` and `docs`. A single-tenant app drops the t
   `code` to its own words and shows a server's sentence only when it came with a status; a
   network failure, 403 and 5xx have fixed texts (the 5xx with its request id), a 401 goes to
   sign-in. **One global net** (`app.config.errorHandler` and `unhandledrejection`, bursts deduped,
-  aborts ignored) catches the rest, reports it to Sentry and tells the user once.
+  aborts ignored) catches the rest and tells the user once; in an app that customers use it also
+  posts the error to the app's API, which logs it (*Backend*, errors go to the log).
 - **Runtime config comes from `/api/config`**, not from build-time env: one image runs in every
   environment.
 - **The head has one author.** An org's apps share one identity file (name, short name,
@@ -191,7 +192,7 @@ A small app drops `worker`, `queues` and `docs`. A single-tenant app drops the t
 ## Things to avoid
 
 - **Observability "just in case".** No OpenTelemetry, tracing or a log shipper of the app's
-  own: JSON on stdout, which the hosts' log stack collects, plus Sentry.
+  own: JSON on stdout, which the hosts' log stack collects, is enough.
 - **Type-checking inside `vite build`.** Run `vue-tsc --noEmit` / `tsc --noEmit` as its own step,
   once.
 - **Proxying `/api` from the client's nginx.** The reverse proxy routes it; the client container

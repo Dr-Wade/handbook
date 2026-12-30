@@ -8,7 +8,7 @@ the full suite, and nothing else.
 | Branch | Environment | Image tags |
 |---|---|---|
 | `develop` | staging | `dev`, `dev-<sha>` |
-| `main` / `master` | production | `latest`, `<sha>` |
+| `main` / `master` | production | `latest`, `<sha>`, and the release's `vX.Y.Z` |
 | any, before the suite passed | none | `ci-<sha>` |
 
 A project with a single environment deploys from `main` only. Releasing to production is a PR
@@ -191,9 +191,40 @@ a leading `exec` fails.
 With start-first, the old and new versions of an app run side by side for a few seconds against
 the same database, which is one more reason migrations stay backward-compatible (see below).
 
+## Versions
+
+Every production release gets a SemVer version: a `vX.Y.Z` tag on the commit `main` deployed, a
+GitHub Release whose notes are the release PR's text, and the same tag on its images. A version
+says what changed for the people and systems that use the project, never how much code moved:
+
+| Bump | When |
+|---|---|
+| major | Something people or another system rely on breaks or goes away, or the release needs coordinated action: a removed field or endpoint, a changed contract with another repo, a migration that drops data. |
+| minor | Something new a user can see: a feature, a page, a field. |
+| patch | Everything else: fixes, polish, internal work, dependency updates. The default. |
+
+- **The bump is a label on the PR into `develop`.** `release:major` or `release:minor`; no label
+  is a patch. Whoever opens the PR sets it (the agent that built it, for an agent's PR), and
+  review can change it.
+- **A release takes its biggest change's bump.** The release PR names the version it will get in
+  its title, `release: <repo> v1.4.0 (minor)`, and lists each PR with its bump. To overrule it,
+  put a `release:*` label on the release PR itself; that label wins over the title.
+- **The release workflow tags after the deploy.** `Dr-Wade/dokploy-deploy-action/version` with
+  `mode: plan` works out the version early (images get the tag from it) and never fails, so a
+  release never waits on its version; a final job with `mode: publish`, which `needs:` every
+  production deploy, tags the commit and publishes the GitHub Release. A hotfix PR into `main`
+  is versioned the same way, from its own label, a patch by default.
+- **The tag is the version.** No version in `package.json`, no `CHANGELOG.md`: either would be a
+  commit on `main` that `develop` then has to merge back. The GitHub Release is the changelog.
+- **Before going live a project is `v0`.** It starts at `v0.1.0` and a major bump counts as a
+  minor; going live is a person writing `v1.0.0` into the release PR title. A project that is
+  already in production when it adopts this starts at `v1.0.0`.
+- **A new repo starts with one tag by hand**, on the commit production runs, and the three labels
+  (`release:major`, `release:minor`, `release:patch`). The action refuses to guess a first version.
+
 ## Rolling back
 
-Redeploy the previous image: point the application at the previous `<sha>` tag, or use
+Redeploy the previous image: point the application at the previous release's `vX.Y.Z` (or `<sha>`) tag, or use
 Dokploy's rollback. Then revert on the branch so the next push doesn't ship the bad commit again.
 A database migration is written so the previous version still runs against the migrated schema
 (add, then backfill, then remove in a later release).

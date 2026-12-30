@@ -288,3 +288,27 @@ after the fact; a decision that is reversed gets a new entry.
   toast behaviour on vue-sonner behind the kit's `notify`, one action wrapper and a global error
   net, one error body with a request id, and one log line contract. A form library was kept out
   rather than spread: it would bring its own theme and validation to every app that uses the kit.
+
+- **2026-12-28 — Every production release gets a SemVer version, its bump set by what it
+  changes.** Releases were named by date, so nobody could say which release a bug arrived in or
+  whether a release needed coordinating. The size of a release in lines or PRs was rejected as
+  the measure: a one-line change can break an API, and forty fixes are still a patch. The bump is
+  a label on each PR (no label is a patch), the release takes the biggest, and a label on the
+  release PR overrules it. The tag is made by the release workflow after the production deploy,
+  from the merged PR, by a sub-action of `dokploy-deploy-action` that each repo pins; working the
+  version out never fails a deploy. No version file and no changelog in the repo, because either
+  means a commit on `main` that `develop` must merge back. Conventional Commits with
+  release-please was rejected: a release PR already exists, and a second bot would fight it.
+
+- **2026-12-30 — No error tracker: Sentry leaves the stack.** It was in every project from the
+  starter on, configured in one, and its reports were never opened. The logs already hold every
+  unhandled server error with its stack, and an alert on them reaches a phone; a second copy in a
+  tool nobody opens adds an SDK to three packages, settings to keep request data out of it, and
+  yearly major upgrades. A self-hosted tracker with the same SDK (Bugsink, GlitchTip) was rejected
+  for the same reason, plus a service to run. What is given up is the grouping of equal errors and
+  "new since this release"; a log query that counts by message covers the first. Browser errors
+  are the real gap, since they reach no server by themselves: an app that customers use posts them
+  to its own API, which writes them to the log. To be reconsidered when there are more errors, or
+  more developers, than reading the log can serve. One trap when removing it: Sentry's Node SDK
+  listens for unhandled promise rejections, which keeps the process alive. An app that ran with a
+  DSN needs a listener of its own, or Node exits on the first one.
